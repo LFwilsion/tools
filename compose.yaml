@@ -1,0 +1,22 @@
+services:
+  tools:
+    image: laughingliu/tools:v1.0.0
+    pull_policy: missing
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${TOOLS_PORT:-8848}:8080"
+    environment:
+      TOOLS_ADMIN_USERNAME: ${TOOLS_ADMIN_USERNAME:?请在 .env 设置管理员账号}
+      TOOLS_ADMIN_PASSWORD: ${TOOLS_ADMIN_PASSWORD:?请在 .env 设置管理员密码}
+      TOOLS_SECURE_COOKIE: ${TOOLS_SECURE_COOKIE:-true}
+    volumes:
+      - ./data:/var/lib/tools
+    secrets:
+      - tools_key
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+secrets:
+  tools_key:
+    file: ./secrets/master.key
+

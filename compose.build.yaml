@@ -1,0 +1,5 @@
+services:
+  tools:
+    image: tools:local
+    build: .
+    pull_policy: build

@@ -1,0 +1,30 @@
+# Re-include only build inputs. Re-exclude each directory's children before
+# opening the next level so local dependencies and build outputs stay out.
+**
+!Dockerfile
+!LICENSE
+!backend
+backend/**
+!backend/*.go
+!backend/go.mod
+!backend/go.sum
+!backend/internal
+backend/internal/**
+!backend/internal/**/*.go
+!web
+web/**
+!web/package.json
+!web/package-lock.json
+!web/index.html
+!web/vite.config.js
+!web/public/favicon.svg
+!web/src/**/*.vue
+!web/src/**/*.js
+!web/src/**/*.css
+**/*_test.go
+**/node_modules/**
+**/dist/**
+**/backup/**
+**/backups/**
+**/exports/**
+**/.env*

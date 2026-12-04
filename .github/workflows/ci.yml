@@ -1,0 +1,30 @@
+name: Build and test
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: npm ci --prefix web
+      - run: google-chrome --version
+      - run: npm test --prefix web
+      - run: node --test extension/tests/*.test.mjs
+      - working-directory: backend
+        run: |
+          go vet ./...
+          go test -race ./...
+      - run: docker build -t tools:ci .

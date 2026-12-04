@@ -1,0 +1,30 @@
+# Private configuration and runtime state
+.env*
+!/.env.example
+/data/
+/secrets/
+backup/
+backups/
+exports/
+*.key
+*.pem
+*.p12
+*.pfx
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Dependencies, builds and local output
+node_modules/
+/backend/dist/
+/web/dist/
+/backend/tools
+/tools
+coverage/
+coverage.out
+*.log
+.DS_Store
+.idea/
