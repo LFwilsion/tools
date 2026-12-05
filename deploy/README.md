@@ -9,4 +9,4 @@
 3. `docker compose up -d`，从 Docker Hub 拉取 `laughingliu/tools:v1.0.0` 并启动。
 4. 打开 `http://localhost:8848`。
 
-本部署包不含主密钥或数据库。备份时先停止服务，保存 `data/` 和 `secrets/master.key`；丢失主密钥无法恢复已加密数据。镜像发布前，第 3 步暂不可用。
+本部署包不含主密钥或数据库。备份时先停止服务，保存 `data/` 和 `secrets/master.key`；丢失主密钥无法恢复已加密数据。
