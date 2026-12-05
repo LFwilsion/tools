@@ -1,5 +1,7 @@
 # Tools
 
+[![GitHub stars](https://img.shields.io/github/stars/LFwilsion/tools?style=flat&logo=github&label=Stars)](https://github.com/LFwilsion/tools/stargazers)
+
 开发测试常用工具，不用于保管真实资产。请勿向本系统导入真实资产的助记词、私钥或生产验证码种子。
 
 | 菜单 | 支持的功能 |
@@ -8,6 +10,11 @@
 | Cron 表达式 | 编辑 Quartz 表达式，选择常用定时和 UTC 偏移，预览接下来 8 次触发时间。 |
 | 助记词 | 按平台和账号管理，粘贴录入，用 6 位数字 PIN 码解锁后查看、复制或导出 PNG。 |
 | 换算 | 支持多行时间戳与日期时间独立转换和对比，每行可选择单位与 UTC 偏移；支持二、八、十、十六进制整数换算。 |
+
+## 界面预览
+![Tools 谷歌验证码界面](docs/images/tools-code.png)
+
+![Tools 多行时间戳转换界面](docs/images/tools-convert.png)
 
 ## Docker 部署
 
