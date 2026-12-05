@@ -1,32 +1,27 @@
 <script setup>
-import { computed, ref } from 'vue'
-import { defaultOffset, offsets, zoneLabel } from './utc-offsets.js'
-import { convertInteger, formatTimestamp, parseLocalDate } from './convert.js'
+import { computed, nextTick, ref } from 'vue'
+import { Plus } from 'lucide-vue-next'
+import { defaultOffset } from './utc-offsets.js'
+import TimestampRow from './TimestampRow.vue'
+import { convertInteger } from './convert.js'
 
-const offset = ref(defaultOffset), unit = ref('s')
-const timeSource = ref('stamp'), timeInput = ref(String(Math.floor(Date.now() / 1000)))
+let nextId = 1
+const rows = ref([{ id: nextId++, initial: true, unit: 's', offset: defaultOffset }])
+function addRow() {
+  const previous = rows.value.at(-1)
+  rows.value.push({ id: nextId++, initial: false, unit: previous.unit, offset: previous.offset })
+}
+async function removeRow(id) {
+  if (rows.value.length <= 1) return
+  const index = rows.value.findIndex(row => row.id === id)
+  rows.value.splice(index, 1)
+  const target = rows.value[Math.min(index, rows.value.length - 1)]
+  await nextTick()
+  document.getElementById(`timestamp-${target.id}`)?.focus()
+}
 const bases = [[2, '二进制'], [8, '八进制'], [10, '十进制'], [16, '十六进制']]
 const numberSource = ref(10), numberInput = ref('')
 
-function editTime(source, value) {
-  timeSource.value = source
-  timeInput.value = value
-}
-const time = computed(() => {
-  const source = timeSource.value, raw = timeInput.value
-  const result = { stamp: '', date: '', error: '' }
-  result[source] = raw
-  if (!raw.trim()) return result
-  try {
-    if (source === 'stamp') result.date = formatTimestamp(raw, unit.value, offset.value)
-    else result.stamp = parseLocalDate(raw, unit.value, offset.value)
-  } catch (err) { result.error = err.message }
-  return result
-})
-function currentTime() {
-  const ms = Date.now()
-  editTime('stamp', String(unit.value === 's' ? Math.floor(ms / 1000) : ms))
-}
 function editNumber(base, text) {
   numberSource.value = base
   numberInput.value = text
@@ -47,12 +42,8 @@ const integer = computed(() => {
   <section class="workspace conversions">
     <header class="page-head"><h1>换算</h1></header>
     <section class="conversion-panel" aria-labelledby="time-title">
-      <header><h2 id="time-title">时间戳转换</h2><button class="text-button" @click="currentTime">当前时间</button></header>
-      <div class="conversion-grid">
-        <div class="field"><label for="timestamp">Unix 时间戳</label><div class="joined"><input id="timestamp" :value="time.stamp" @input="editTime('stamp', $event.target.value)" spellcheck="false" autocomplete="off" maxlength="32" :aria-invalid="timeSource === 'stamp' && !!time.error" /><select v-model="unit" aria-label="时间戳单位"><option value="s">秒</option><option value="ms">毫秒</option></select></div></div>
-        <div class="field"><label for="local-date">日期时间</label><div class="joined"><input id="local-date" :value="time.date" @input="editTime('date', $event.target.value)" spellcheck="false" autocomplete="off" maxlength="32" :aria-invalid="timeSource === 'date' && !!time.error" /><select v-model="offset" aria-label="计算时区"><option v-for="zone in offsets" :key="zone" :value="zone">{{ zoneLabel(zone) }}</option></select></div></div>
-      </div>
-      <p v-if="time.error" class="error" role="alert">{{ time.error }}</p>
+      <header><h2 id="time-title">时间戳转换</h2><button class="icon-button add-row" aria-label="添加时间转换行" title="添加时间转换行" @click="addRow"><Plus :size="20" /></button></header>
+      <TimestampRow v-for="(row, index) in rows" :key="row.id" :id="row.id" :position="index + 1" :initial="row.initial" :removable="rows.length > 1" @remove="removeRow(row.id)" v-model:unit="row.unit" v-model:offset="row.offset" />
     </section>
     <section class="conversion-panel" aria-labelledby="base-title">
       <header><h2 id="base-title">数字进制转换</h2></header>

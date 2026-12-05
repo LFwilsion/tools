@@ -28,3 +28,7 @@ coverage.out
 *.log
 .DS_Store
 .idea/
+
+# Local agent instructions and handoff
+/AGENTS.md
+/HANDOFF.local.md
