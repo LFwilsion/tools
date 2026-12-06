@@ -237,13 +237,35 @@ test('single migration PNG and a one-page bulk migration ZIP use the same local 
 
 test('a revoked session cannot export and the login screen clears the selection', async t => {
   const { page, revoke } = await fixture(t, { initialAccounts: exportAccounts })
+  let rejectedExports = 0, downloads = 0
+  page.on('download', () => downloads++)
+  // Revoke at the export boundary so background polling cannot remove the button first.
+  await page.route('**/api/export', async route => {
+    revoke()
+    rejectedExports++
+    await route.fulfill({ status: 401, json: { error: '会话已过期' } })
+  })
+  await button(page, '批量导出').click()
+  await page.getByRole('checkbox', { name: '全选账号' }).check()
+  await button(page, '生成二维码').click()
+  await page.getByLabel('访问密码').waitFor()
+  assert.equal(rejectedExports, 1)
+  assert.equal(downloads, 0)
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  assert.equal(await page.getByText('test-user-1').count(), 0)
+})
+
+test('background revocation closes the export dialog before any export request', async t => {
+  const { page, calls, revoke } = await fixture(t, { initialAccounts: exportAccounts })
   await button(page, '批量导出').click()
   await page.getByRole('checkbox', { name: '全选账号' }).check()
   revoke()
-  await button(page, '生成二维码').click()
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await page.getByLabel('访问密码').waitFor()
   assert.equal(await page.getByRole('dialog').count(), 0)
+  assert.equal(await button(page, '生成二维码').count(), 0)
   assert.equal(await page.getByText('test-user-1').count(), 0)
+  assert.equal(calls.filter(call => call.path === '/export').length, 0)
 })
 
 test('manual add, copy, search, edit, delete and lock', async t => {
