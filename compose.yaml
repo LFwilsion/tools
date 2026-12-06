@@ -1,6 +1,6 @@
 services:
   tools:
-    image: laughingliu/tools:v1.0.1
+    image: laughingliu/tools:v1.0.2
     pull_policy: missing
     restart: unless-stopped
     ports:

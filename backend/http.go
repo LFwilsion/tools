@@ -22,6 +22,9 @@ type application struct {
 	store    *vault.Store
 	sessions *auth.Manager
 	secure   bool
+	ipClient *http.Client
+	ipNow    func() time.Time
+	ipState  ipState
 }
 type object = map[string]any
 
@@ -70,6 +73,7 @@ func (a *application) cookie(w http.ResponseWriter, value string, age int) {
 
 func (a *application) routes(assets fs.FS) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/ip", a.lookupIP)
 	mux.HandleFunc("POST /api/mnemonics/setup", a.setupMnemonics)
 	mux.HandleFunc("POST /api/mnemonics/pin", a.migrateMnemonicPIN)
 	mux.HandleFunc("GET /api/mnemonics", a.listMnemonics)
@@ -191,7 +195,7 @@ func (a *application) routes(assets fs.FS) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://4.ident.me https://6.ident.me https://api-ipv4.ip.sb https://api-ipv6.ip.sb; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			h.Set("Cache-Control", "no-store")
 			if r.Method != "GET" && r.Method != "HEAD" {

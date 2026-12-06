@@ -1,11 +1,12 @@
 <script setup>
 import { nextTick, ref, watch } from 'vue'
 import { NConfigProvider, zhCN } from 'naive-ui'
-import { ArrowRight, Eye, EyeOff, Clock3, ArrowLeftRight, BookKey, Fingerprint, Grid2X2, KeyRound, LogOut } from 'lucide-vue-next'
+import { ArrowRight, Eye, EyeOff, Clock3, ArrowLeftRight, BookKey, Fingerprint, Globe, Grid2X2, KeyRound, LogOut } from 'lucide-vue-next'
 import AccountList from './AccountList.vue'
 import CronTool from './CronTool.vue'
 import ConvertTool from './ConvertTool.vue'
 import MnemonicTool from './MnemonicTool.vue'
+import IpTool from './IpTool.vue'
 
 import { useSession } from './session.js'
 
@@ -44,6 +45,7 @@ async function submit() {
           <button class="rail-link" :aria-current="menu === 'cron' ? 'page' : undefined" @click="menu = 'cron'"><Clock3 :size="19" />Cron 表达式</button>
           <button class="rail-link" :aria-current="menu === 'mnemonics' ? 'page' : undefined" @click="menu = 'mnemonics'"><BookKey :size="19" />助记词</button>
           <button class="rail-link" :aria-current="menu === 'convert' ? 'page' : undefined" @click="menu = 'convert'"><ArrowLeftRight :size="19" />换算</button>
+          <button class="rail-link" :aria-current="menu === 'ip' ? 'page' : undefined" @click="menu = 'ip'"><Globe :size="19" />IP</button>
         </nav>
         <div class="rail-bottom"><button class="lock-button" @click="lock"><LogOut :size="16" />退出</button></div>
       </aside>
@@ -52,6 +54,7 @@ async function submit() {
           <AccountList v-if="menu === 'accounts'" :api="api" :valid="valid" />
           <CronTool v-else-if="menu === 'cron'" />
           <ConvertTool v-else-if="menu === 'convert'" />
+          <IpTool v-else-if="menu === 'ip'" :api="api" />
           <MnemonicTool v-else :api="api" :valid="valid" />
         </template>
         <div v-else-if="state === 'checking'" class="checking" role="status">正在检查会话…</div>
