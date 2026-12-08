@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import * as mnemonic from '../src/mnemonic.js'
 import { isMnemonicPin, createMnemonicKey, migrateMnemonicKey, unlockMnemonicKey, encryptWords, decryptWords, parsePastedWords } from '../src/mnemonic.js'
 
 test('paste preserves case, repeated words and explicit positions', () => {
@@ -10,6 +11,26 @@ test('paste preserves case, repeated words and explicit positions', () => {
   for (const invalid of ['', '1.a 3.b', '1.a 1.b', '1.a b', 'a 2.b', '1.a 2.', '1.a 2.b 3.c 5.d', 'a'.repeat(257)]) assert.throws(() => parsePastedWords(invalid))
 })
 
+
+test('OCR accepts only a complete matching list without guessing or reordering', () => {
+  assert.deepEqual(mnemonic.parseOcrWords('1. Alpha\n2. beta', 2), ['Alpha', 'beta'])
+  assert.deepEqual(mnemonic.parseOcrWords('Alpha beta', 2), ['Alpha', 'beta'])
+  for (const text of ['1. alpha 3. beta', '2. alpha 1. beta', '1. alpha 1. beta', 'alpha be7a', 'alpha beta gamma', 'alpha']) {
+    assert.throws(() => mnemonic.parseOcrWords(text, 2))
+  }
+})
+
+test('original image shares authenticated encryption and survives byte-for-byte', async () => {
+  const { key } = await createMnemonicKey('003914')
+  const entry = { id: crypto.randomUUID(), platform: 'Fixture', account: 'Demo', count: 1 }
+  const image = { type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/TkAAAAASUVORK5CYII=' }
+  const sealed = await encryptWords(key, entry, ['Synthetic'], image)
+  assert.deepEqual((await mnemonic.decryptMnemonic(key, entry, sealed)).image, image)
+  assert.deepEqual(await decryptWords(key, entry, sealed), ['Synthetic'])
+  await assert.rejects(mnemonic.decryptMnemonic(key, { ...entry, account: 'Other' }, sealed))
+  await assert.rejects(encryptWords(key, entry, ['Synthetic'], { ...image, type: 'image/svg+xml' }))
+  await assert.rejects(encryptWords(key, entry, ['Synthetic'], { ...image, data: 'A'.repeat(180000) }))
+})
 
 test('legacy entry ciphertext opens through its new PIN after checking the old password', async () => {
   const config = {"salt": "oJBt4ijev10loJ2rXjqZLA==", "iv": "/dlvB9AnALnOdEME", "ciphertext": "+YVQZ6kpjkg9ki7eXftcLD/UkVbe+hj4yYoCF39KV1rd"}

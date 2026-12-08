@@ -191,7 +191,7 @@ func TestIPValidationAndSpecialRanges(t *testing.T) {
 func TestIPDetectionCSP(t *testing.T) {
 	h, _ := ipTestHandler(t, &application{})
 	w := ipRequest(h, nil, "/")
-	want := "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://4.ident.me https://6.ident.me https://api-ipv4.ip.sb https://api-ipv6.ip.sb; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+	want := "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://4.ident.me https://6.ident.me https://api-ipv4.ip.sb https://api-ipv6.ip.sb; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 	if got := w.Header().Get("Content-Security-Policy"); got != want {
 		t.Fatalf("CSP: %s", got)
 	}

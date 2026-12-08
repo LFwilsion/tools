@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 
 let server, browser
 before(async () => {
-  server = await preview({ preview: { host: '127.0.0.1', port: 0 }, logLevel: 'silent' })
+  const headers = { 'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" }
+  server = await preview({ preview: { host: '127.0.0.1', port: 0, headers }, logLevel: 'silent' })
   browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome' })
 })
 after(async () => {
@@ -18,6 +20,13 @@ const confirmPin = page => page.getByLabel('确认 PIN 码', { exact: true })
 async function openMnemonics(page) {
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`)
   await page.getByRole('navigation').getByRole('button', { name: /助记词/ }).click()
+}
+async function pasteImage(field, dataUrl) {
+  await field.evaluate((el, dataUrl) => {
+    const data = new DataTransfer()
+    data.items.add(new File([Uint8Array.from(atob(dataUrl.split(',')[1]), char => char.charCodeAt(0))], 'fixture.png', { type: 'image/png' }))
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  }, dataUrl)
 }
 async function paste(field, text) {
   await field.evaluate((el, text) => {
@@ -93,14 +102,57 @@ test('mnemonic setup, ordered paste, lazy detail, stale reads, guarded export an
   await page.getByLabel('平台', { exact: true }).fill('测试平台')
   await page.getByLabel('账号', { exact: true }).fill('测试账号')
   const bulk = page.getByLabel('整组粘贴')
+  assert.equal(await page.locator('.word-slots').evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length), 3)
+  assert.equal(await page.locator('.word-slots li').count(), 12)
+  const external = [], ocrRequests = [], ocrConsole = []
+  page.on('console', msg => { if (msg.type() === 'error') ocrConsole.push(msg.text().slice(0, 200)) })
+  page.on('request', request => {
+    if (!request.url().startsWith(`http://127.0.0.1:${server.httpServer.address().port}/`)) external.push(request.url())
+  })
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url())
+    if (url.host !== `127.0.0.1:${server.httpServer.address().port}`) { external.push(url.origin); return route.abort() }
+    ocrRequests.push([route.request().method(), url.pathname])
+    return route.fallback()
+  })
+  const fixtureWords = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'India', 'Juliet', 'Kilo', 'Lima']
+  const ocrFixture = await page.evaluate(words => {
+    const canvas = document.createElement('canvas'); canvas.width = 820; canvas.height = 230
+    const ctx = canvas.getContext('2d'); ctx.fillStyle = 'white'; ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.fillStyle = 'black'; ctx.font = '36px sans-serif'
+    words.forEach((word, i) => ctx.fillText(`${i + 1}. ${word}`, 20 + i % 3 * 260, 48 + Math.floor(i / 3) * 53))
+    return canvas.toDataURL()
+  }, fixtureWords)
+  await pasteImage(bulk, ocrFixture)
+  await page.getByText(/识别完成，请逐词核对。|未能自动回填/).waitFor({ timeout: 30000 })
+  assert.equal(await page.getByText('识别完成，请逐词核对。', { exact: true }).count(), 1, JSON.stringify({ ocrRequests, ocrConsole, errors, external }))
+  assert.deepEqual(await page.locator('.word-slots input').evaluateAll(inputs => inputs.map(input => input.value)), fixtureWords)
+  assert.ok(ocrRequests.some(([method, path]) => method === 'GET' && path.endsWith('/eng.traineddata.gz')))
+  assert.deepEqual(external, [])
+  await pasteImage(bulk, ocrFixture)
+  await page.getByText('已保留现有词位，未自动回填。', { exact: true }).waitFor()
+  assert.equal(await page.getByLabel('第 2 个词', { exact: true }).inputValue(), 'Bravo')
+  await button(page, '移除原图').click()
+  await page.getByLabel('词数', { exact: true }).fill('1')
+  await page.getByLabel('词数', { exact: true }).press('Tab')
+  await page.getByLabel('第 1 个词', { exact: true }).fill('')
+  await page.getByLabel('词数', { exact: true }).fill('3')
+  await page.getByLabel('词数', { exact: true }).press('Tab')
+  await pasteImage(bulk, ocrFixture)
+  await page.getByText('未能自动回填，请对照原图手工填写。', { exact: true }).waitFor({ timeout: 30000 })
+  assert.equal(await page.getByLabel('第 1 个词', { exact: true }).inputValue(), '')
+  await page.getByAltText('待核对的原始助记词图片').waitFor()
+  await button(page, '移除原图').click()
   await bulk.pressSequentially('typed')
   assert.equal(await bulk.inputValue(), '')
   await paste(bulk, '1.Alpha 3.Zulu')
   await page.getByRole('alert').waitFor()
   await paste(bulk, '1.Alpha 2.Zulu 3.Alpha')
   const second = page.getByLabel('第 2 个词', { exact: true })
-  await second.pressSequentially('ignored')
-  assert.equal(await second.inputValue(), 'Zulu')
+  await second.fill('Edited')
+  assert.equal(await second.inputValue(), 'Edited')
+  await second.fill('')
+  assert.equal(await page.getByLabel('第 3 个词', { exact: true }).inputValue(), 'Alpha')
   await paste(second, '3.Echo')
   assert.match(await page.getByRole('alert').innerText(), /第 3 个词/)
   await paste(second, '2.Echo')
@@ -134,21 +186,10 @@ test('mnemonic setup, ordered paste, lazy detail, stale reads, guarded export an
   await held.fulfill({ json: bodies.get(entries[0].id) })
   assert.equal(await page.getByText('Echo', { exact: true }).count(), 0)
   const beforeExport = reads
-  await button(page, '导出 PNG').click()
-  assert.equal(reads, beforeExport)
-  assert.equal(await page.getByLabel('包含平台').isChecked(), false)
-  assert.equal(await page.getByLabel('包含账号').isChecked(), false)
-  await page.getByLabel('包含账号').check()
   const download = page.waitForEvent('download')
-  await button(page, '确认导出').click()
-  assert.equal((await download).suggestedFilename(), 'mnemonic.png')
-  await button(page, '导出 PNG').click()
-  assert.equal(await page.getByLabel('包含账号').isChecked(), false)
-  await page.evaluate(() => {
-    const original = Date.now
-    Date.now = () => original() + 300001
-    ;[...document.querySelectorAll('dialog button')].find(el => el.textContent.trim() === '确认导出').click()
-  })
+  await button(page, '导出图片').click()
+  assert.equal((await download).suggestedFilename(), '测试平台·测试账号.png')
+  await page.evaluate(() => { const original = Date.now; Date.now = () => original() + 300001 })
   await page.getByRole('dialog').waitFor({ state: 'detached' })
   assert.equal(reads, beforeExport + 1)
   await detail()
@@ -182,6 +223,34 @@ test('mnemonic setup, ordered paste, lazy detail, stale reads, guarded export an
   await page.getByRole('searchbox').fill('3')
   await detail()
   assert.equal(await page.getByText('Echo', { exact: true }).count(), 0)
+  await button(page, '关闭').click()
+  await button(page, '添加助记词').click()
+  await page.getByLabel('平台', { exact: true }).fill('测试平台')
+  await page.getByLabel('账号', { exact: true }).fill('图像测试')
+  await pasteImage(bulk, ocrFixture)
+  await page.getByText('识别完成，请逐词核对。', { exact: true }).waitFor({ timeout: 30000 })
+  await page.getByAltText('待核对的原始助记词图片').waitFor()
+  await button(page, '核对顺序').click()
+  await page.getByAltText('用于核对顺序的原始图片').waitFor()
+  assert.deepEqual(await page.locator('.word-slots strong').allTextContents(), fixtureWords)
+  await button(page, '确认保存').click()
+  await page.getByText('助记词已保存', { exact: true }).waitFor()
+  assert.equal(entries[1]?.account, '图像测试')
+  await page.getByRole('searchbox').fill('图像测试')
+  await detail()
+  assert.equal(await page.getByAltText('原始助记词图片', { exact: true }).count(), 0)
+  await button(page, '显示助记词').click()
+  await button(page, '隐藏助记词').waitFor()
+  assert.equal(await page.getByRole('dialog').locator('img').count(), 1)
+  assert.deepEqual(await page.locator('.word-grid strong').allTextContents(), fixtureWords)
+  await page.getByAltText('原始助记词图片', { exact: true }).waitFor()
+  const originalDownload = page.waitForEvent('download')
+  await button(page, '导出图片').click()
+  const originalFile = await originalDownload
+  assert.equal(originalFile.suggestedFilename(), '测试平台·图像测试.png')
+  assert.deepEqual(await readFile(await originalFile.path()), Buffer.from(ocrFixture.split(',')[1], 'base64'))
+  await button(page, '隐藏助记词').click()
+  assert.equal(await page.getByAltText('原始助记词图片', { exact: true }).count(), 0)
   revokeBody = true
   await button(page, '显示助记词').click()
   await page.getByLabel('访问密码').waitFor()

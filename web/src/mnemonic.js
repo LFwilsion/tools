@@ -28,6 +28,14 @@ export function parsePastedWords(text) {
   return validateWords(words)
 }
 
+export function parseOcrWords(text, count) {
+  const words = parsePastedWords(text)
+  if (words.length !== count || words.some(word => !/^[a-z]+$/i.test(word))) {
+    throw new Error('识别结果与设定词数不符，或有无法确认的字符。')
+  }
+  return words
+}
+
 function toBase64(bytes) {
   return btoa(Array.from(new Uint8Array(bytes), byte => String.fromCharCode(byte)).join(''))
 }
@@ -93,16 +101,29 @@ export async function migrateMnemonicKey(oldPassword, pin, config) {
 function entryContext({ id, platform, account, count }) {
   return JSON.stringify([version, id, platform, account, count])
 }
-export async function encryptWords(key, entry, words) {
+function validateImage(image) {
+  if (image == null) return null
+  const signatures = { 'image/png': /^iVBORw0KGgo/, 'image/jpeg': /^\/9j\//, 'image/webp': /^UklGR/ }
+  if (!signatures[image.type] || typeof image.data !== 'string' || image.data.length > 174764 || !/^[A-Za-z0-9+/]*={0,2}$/.test(image.data) || !signatures[image.type].test(image.data)) throw new Error('原图仅支持不超过 128 KiB 的 PNG、JPEG、WebP。')
+  if (fromBase64(image.data).length > 131072) throw new Error('原图不能超过 128 KiB。')
+  return { type: image.type, data: image.data }
+}
+export async function encryptWords(key, entry, words, image = null) {
   validateWords(words)
   if (words.length !== entry.count) throw new Error('词数不一致，请重新核对。')
-  return seal(key, entryContext(entry), JSON.stringify(words))
+  const original = validateImage(image)
+  return seal(key, entryContext(entry), JSON.stringify(original ? { words, image: original } : words))
 }
 export async function decryptWords(key, entry, sealed) {
+  return (await decryptMnemonic(key, entry, sealed)).words
+}
+export async function decryptMnemonic(key, entry, sealed) {
   try {
-    const words = validateWords(JSON.parse(await open(key, entryContext(entry), sealed)))
+    const payload = JSON.parse(await open(key, entryContext(entry), sealed))
+    const words = validateWords(Array.isArray(payload) ? payload : payload.words)
+    const image = validateImage(Array.isArray(payload) ? null : payload.image)
     if (words.length !== entry.count) throw new Error()
-    return words
+    return { words, image }
   } catch { throw new Error('无法验证本条助记词，请检查记录是否完整。') }
 }
 

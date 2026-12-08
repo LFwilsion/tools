@@ -8,7 +8,7 @@
 | --- | --- |
 | 谷歌验证码 | 添加、搜索、编辑和删除账号，查看和复制动态验证码。支持导入 Google Authenticator 迁移二维码，以及将一个或多个账号导出为标准验证器二维码或 Google 迁移二维码。 |
 | Cron 表达式 | 编辑 Quartz 表达式，选择常用定时和 UTC 偏移，预览接下来 8 次触发时间。 |
-| 助记词 | 按平台和账号管理，粘贴录入，用 6 位数字 PIN 码解锁后查看、复制或导出 PNG。 |
+| 助记词 | 支持逐词编辑、整组粘贴及英文截图的浏览器本地 OCR；核对后加密保存，可查看和导出原图。 |
 | IP | 检测当前公网 IPv4 / IPv6，查询指定 IP 的地区、运营商、组织、ASN 与时区，支持复制和备用检测服务。 |
 | 换算 | 支持多行时间戳与日期时间独立转换和对比，每行可选择单位与 UTC 偏移；支持二、八、十、十六进制整数换算。 |
 
@@ -23,14 +23,14 @@
 
 ## Docker 部署
 
-源码构建使用完整项目；免构建使用 [Release](https://github.com/LFwilsion/tools/releases/tag/v1.0.2) 中的 `tools-deploy-v1.0.2.zip`。两者均需要 Docker Compose 和 OpenSSL。仅下载镜像可运行 `docker pull laughingliu/tools:v1.0.2`，不会自动启动服务。
+源码构建使用完整项目；免构建使用 [Release](https://github.com/LFwilsion/tools/releases/tag/v1.0.3) 中的 `tools-deploy-v1.0.3.zip`。两者均需要 Docker Compose 和 OpenSSL。仅下载镜像可运行 `docker pull laughingliu/tools:v1.0.3`，不会自动启动服务。
 
 1. 在项目根目录编辑 `.env`，设置 `TOOLS_ADMIN_USERNAME` 和 `TOOLS_ADMIN_PASSWORD`。密码至少 6 个字节。若 `.env` 尚不存在，先运行 `install -m 600 .env.example .env`。
 2. 运行 `sh scripts/init.sh` 生成本机独立主密钥；常规 Docker Engine 的 Linux 主机首次部署时，再运行 `sudo chown 10001:10001 ./data`。
 3. 选择一种方式启动：
 
    ```sh
-   docker compose up -d                  # 拉取 laughingliu/tools:v1.0.2，无需本地构建
+   docker compose up -d                  # 拉取 laughingliu/tools:v1.0.3，无需本地构建
    docker compose -f compose.yaml -f compose.build.yaml up -d --build  # 从源码构建（二选一）
    ```
 
@@ -40,7 +40,7 @@ SQLite 数据库位于 `./data/tools.db`，容器以 UID `10001` 写入。备份
 
 ## Chrome 自动填充
 
-1. 解压 [Release](https://github.com/LFwilsion/tools/releases/tag/v1.0.2) 中的 `tools-extension-v1.0.2.zip`（扩展版本 `1.0.2`），或使用源码的 `extension/`。在 Chrome 打开 `chrome://extensions`，开启「开发者模式」，点击「加载已解压的扩展程序」，选择包含 `manifest.json` 的目录。
+1. 解压 [Release](https://github.com/LFwilsion/tools/releases/tag/v1.0.3) 中的 `tools-extension-v1.0.3.zip`（扩展版本 `1.0.3`），或使用源码的 `extension/`。在 Chrome 打开 `chrome://extensions`，开启「开发者模式」，点击「加载已解压的扩展程序」，选择包含 `manifest.json` 的目录。
 2. 扩展固定连接本机 `http://localhost:8848`，使用扩展时请保留该地址和端口。在同一 Chrome 配置文件中登录 `http://localhost:8848`。编辑验证码账号，在「填充网址」中添加实际输入验证码的登录网址并保存。扩展按协议、主机和端口精确匹配。
 3. 打开登录网站，点进验证码输入框，再点击 Tools 扩展图标或按 `Alt+Shift+Y`（Mac 为 `Option+Shift+Y`）。单账号静默填写，仅在同一网站绑定多个账号时显示选择列表。需要 Chrome 127 或更高版本。可在 `chrome://extensions/shortcuts` 调整快捷键。
 

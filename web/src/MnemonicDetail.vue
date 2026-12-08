@@ -1,28 +1,26 @@
 <script setup>
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
 import { Copy, Download, Eye, EyeOff } from 'lucide-vue-next'
-import { decryptWords, mnemonicPng } from './mnemonic.js'
+import { decryptMnemonic, mnemonicPng } from './mnemonic.js'
 
 const props = defineProps({ entry: Object, api: Function, access: Function })
-const shown = shallowRef(null), confirming = ref(false), busy = ref(false)
-const withPlatform = ref(false), withAccount = ref(false), message = ref(''), error = ref('')
+const shown = shallowRef(null), sourceImage = shallowRef(null), busy = ref(false)
+const message = ref(''), error = ref('')
 let alive = true
 const current = () => alive && !!props.access()
 function hide() {
   if (shown.value) shown.value.fill('')
   shown.value = null
+  sourceImage.value = null
 }
-async function readWords() {
-  if (shown.value) return shown.value
+async function readMnemonic() {
   const sealed = await props.api(`/mnemonics/${encodeURIComponent(props.entry.id)}`)
   const key = alive && props.access()
   if (!key) return null
-  return decryptWords(key, props.entry, sealed)
+  return decryptMnemonic(key, props.entry, sealed)
 }
-function exportOptions() {
-  if (!current() || busy.value) return
-  hide(); message.value = ''; error.value = ''
-  withPlatform.value = false; withAccount.value = false; confirming.value = true
+async function readWords() {
+  return shown.value || (await readMnemonic())?.words
 }
 async function copy(index) {
   if (!current() || busy.value) return
@@ -56,24 +54,30 @@ async function reveal() {
   if (shown.value) { hide(); return }
   busy.value = true
   try {
-    const words = await readWords()
-    if (current()) shown.value = words
+    const record = await readMnemonic()
+    if (current() && record) {
+      shown.value = record.words
+      sourceImage.value = record.image
+    }
   } catch (err) { if (current()) error.value = err.message }
   finally { if (current()) busy.value = false }
 }
 async function download() {
-  if (!current() || !confirming.value || busy.value) return
-  const platform = withPlatform.value ? props.entry.platform : '', account = withAccount.value ? props.entry.account : ''
-  confirming.value = false; busy.value = true; error.value = ''; message.value = ''
+  if (!current() || busy.value) return
+  busy.value = true; error.value = ''; message.value = ''
   try {
-    const words = await readWords()
-    if (!current() || !words) return
-    const blob = await mnemonicPng(words, platform, account)
+    const record = await readMnemonic()
+    if (!current() || !record) return
+    const { words, image } = record
+    const extensions = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }
+    const blob = image ? new Blob([Uint8Array.from(atob(image.data), char => char.charCodeAt(0))], { type: image.type }) : await mnemonicPng(words)
     if (!current()) return
+    const clean = value => value.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/g, '').trim() || 'mnemonic'
+    const filename = `${clean(props.entry.platform)}·${clean(props.entry.account)}.${image ? extensions[image.type] : 'png'}`
     const link = document.createElement('a'), url = URL.createObjectURL(blob)
-    link.href = url; link.download = 'mnemonic.png'
+    link.href = url; link.download = filename
     try { link.click() } finally { setTimeout(() => URL.revokeObjectURL(url), 0) }
-    if (current()) message.value = '已生成 PNG'
+    if (current()) message.value = '已导出图片'
   } catch (err) { if (current()) error.value = err.message }
   finally { if (current()) busy.value = false }
 }
@@ -83,26 +87,18 @@ onBeforeUnmount(() => { alive = false; hide() })
 <template>
   <div class="dialog-body">
     <div class="preview-heading"><strong>{{ entry.platform }} · {{ entry.account }}</strong><span>{{ entry.count }} 个词</span></div>
-    <template v-if="confirming">
-      <p class="export-disclosure">PNG 会完整显示助记词。任何获得图片的人都能读取这组词，请确认保存位置安全。</p>
-      <fieldset class="export-options"><legend>图片信息（可选）</legend>
-        <label class="export-format"><input v-model="withPlatform" type="checkbox" />包含平台</label>
-        <label class="export-format"><input v-model="withAccount" type="checkbox" />包含账号</label>
-      </fieldset>
-    </template>
-    <template v-else>
+    <div>
       <p class="help">点击词位可复制单词。「复制整组」会按顺序用空格连接所有词。</p>
+      <p class="help">有原图时按原样导出，不包含之后对词位的修改；没有原图时导出当前词位。图片和文件名含敏感信息，请妥善保管。</p>
+      <img v-if="sourceImage" class="source-image" :src="`data:${sourceImage.type};base64,${sourceImage.data}`" alt="原始助记词图片" />
       <ol class="word-grid" aria-label="助记词顺序"><li v-for="i in entry.count" :key="i"><button type="button" :aria-label="`复制第 ${i} 个词`" :aria-describedby="shown ? `revealed-word-${i}` : undefined" :disabled="busy" @click="copy(i - 1)"><span>{{ i }}</span><strong :id="`revealed-word-${i}`">{{ shown ? shown[i - 1] : '••••' }}</strong></button></li></ol>
-    </template>
+    </div>
     <p v-if="message" class="help" role="status">{{ message }}</p><p v-if="error" class="error" role="alert">{{ error }}</p>
   </div>
   <footer class="dialog-foot">
-    <template v-if="confirming"><button class="button secondary" @click="confirming = false">取消</button><button class="button primary" @click="download">确认导出</button></template>
-    <template v-else>
       <button class="button secondary" :disabled="busy" @click="reveal"><component :is="shown ? EyeOff : Eye" :size="15" />{{ shown ? '隐藏助记词' : '显示助记词' }}</button>
       <button class="button secondary" :disabled="busy" @click="copy()"><Copy :size="15" />复制整组</button>
-      <button class="button secondary" :disabled="busy" @click="exportOptions"><Download :size="15" />导出 PNG</button>
-    </template>
+      <button class="button secondary" :disabled="busy" @click="download"><Download :size="15" />导出图片</button>
   </footer>
 </template>
 
@@ -116,4 +112,5 @@ onBeforeUnmount(() => { alive = false; hide() })
 .word-grid span { font-size: 12px; color: var(--muted); }
 .word-grid strong { font-size: 14px; overflow-wrap: anywhere; }
 .dialog-foot { flex-wrap: wrap; }
+.source-image { display: block; max-width: 100%; max-height: 260px; object-fit: contain; }
 </style>
