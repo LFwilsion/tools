@@ -88,8 +88,6 @@ onBeforeUnmount(() => { alive = false; hide() })
   <div class="dialog-body">
     <div class="preview-heading"><strong>{{ entry.platform }} · {{ entry.account }}</strong><span>{{ entry.count }} 个词</span></div>
     <div>
-      <p class="help">点击词位可复制单词。「复制整组」会按顺序用空格连接所有词。</p>
-      <p class="help">有原图时按原样导出，不包含之后对词位的修改；没有原图时导出当前词位。图片和文件名含敏感信息，请妥善保管。</p>
       <img v-if="sourceImage" class="source-image" :src="`data:${sourceImage.type};base64,${sourceImage.data}`" alt="原始助记词图片" />
       <ol class="word-grid" aria-label="助记词顺序"><li v-for="i in entry.count" :key="i"><button type="button" :aria-label="`复制第 ${i} 个词`" :aria-describedby="shown ? `revealed-word-${i}` : undefined" :disabled="busy" @click="copy(i - 1)"><span>{{ i }}</span><strong :id="`revealed-word-${i}`">{{ shown ? shown[i - 1] : '••••' }}</strong></button></li></ol>
     </div>

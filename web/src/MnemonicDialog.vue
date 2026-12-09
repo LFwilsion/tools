@@ -15,7 +15,7 @@ onBeforeUnmount(() => modal.value?.close())
 </script>
 
 <template>
-  <dialog ref="modal" class="dialog" :class="{ 'pin-dialog': pin }" aria-labelledby="mnemonic-dialog-title" @cancel.prevent="$emit('close')" @click="backdrop">
+  <dialog ref="modal" class="dialog" :class="{ 'pin-dialog': pin }" aria-labelledby="mnemonic-dialog-title" @cancel.self.prevent="$emit('close')" @click="backdrop">
     <header class="dialog-head"><span v-if="pin" class="pin-mark" aria-hidden="true"><ScanFace :size="32" :stroke-width="1.5" /></span><h2 id="mnemonic-dialog-title">{{ title }}</h2><button class="icon-button" aria-label="关闭" @click="$emit('close')"><X :size="19" /></button></header>
     <slot />
   </dialog>

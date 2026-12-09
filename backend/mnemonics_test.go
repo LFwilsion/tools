@@ -117,9 +117,40 @@ func TestMnemonicAPI(t *testing.T) {
 	call("GET", mnemonicPath, nil, 200, object{"config": setup, "entries": summaries})
 	call("GET", mnemonicPath+"/40871e22-5e94-46fc-a361-bf2f0a9f0674", nil, 404, object{"error": "助记词条目不存在"})
 	call("GET", mnemonicPath+"/invalid", nil, 400, object{"error": "助记词数据无效"})
-	for _, method := range []string{"PUT", "PATCH", "DELETE"} {
+	for _, method := range []string{"PUT", "PATCH"} {
 		call(method, detail, entry, 405, nil)
 	}
+}
+
+func TestMnemonicDeletion(t *testing.T) {
+	h, c := mnemonicTestHandler(t, ":memory:")
+	call := func(cookie *http.Cookie, method, path string, body object, status int) {
+		t.Helper()
+		mnemonicReply(t, mnemonicRequest(h, cookie, method, path, body), status, nil)
+	}
+	detail := mnemonicPath + "/" + testMnemonicID
+	call(nil, "DELETE", detail, nil, 401)
+	call(nil, "POST", mnemonicPath+"/delete", object{"ids": []string{testMnemonicID}}, 401)
+	call(c, "POST", mnemonicPath+"/setup", setupFixture(), 201)
+	call(c, "POST", mnemonicPath, entryFixture(), 201)
+	missing := "40871e22-5e94-46fc-a361-bf2f0a9f0674"
+	call(c, "POST", mnemonicPath+"/delete", object{"ids": []string{testMnemonicID, missing}}, 404)
+	call(c, "GET", detail, nil, 200)
+	for _, body := range []object{nil, {}, {"ids": []string{}}, {"ids": []string{"invalid"}}, {"ids": []string{strings.ToUpper(testMnemonicID)}}, {"ids": []any{1}}, {"ids": []string{testMnemonicID}, "pin": "fixture"}} {
+		call(c, "POST", mnemonicPath+"/delete", body, 400)
+	}
+	oversized := make([]string, 129)
+	for i := range oversized {
+		oversized[i] = testMnemonicID
+	}
+	call(c, "POST", mnemonicPath+"/delete", object{"ids": oversized}, 400)
+	call(c, "DELETE", mnemonicPath+"/invalid", nil, 400)
+	call(c, "POST", mnemonicPath+"/delete", object{"ids": []string{testMnemonicID, testMnemonicID}}, 200)
+	call(c, "GET", detail, nil, 404)
+	call(c, "DELETE", detail, nil, 404)
+	call(c, "POST", mnemonicPath, entryFixture(), 201)
+	call(c, "DELETE", detail, nil, 200)
+	mnemonicReply(t, mnemonicRequest(h, c, "GET", mnemonicPath, nil), 200, object{"config": setupFixture(), "entries": []any{}})
 }
 
 func TestMnemonicSetupRace(t *testing.T) {

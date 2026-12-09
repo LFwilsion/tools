@@ -1,20 +1,19 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { encryptWords, parseOcrWords, parsePastedWords } from './mnemonic.js'
+import { ImagePlus } from 'lucide-vue-next'
+import { encryptWords, parsePastedWords } from './mnemonic.js'
 
 const props = defineProps({ createEntry: Function, access: Function })
 const emit = defineEmits(['close', 'saved'])
 const platform = ref(''), account = ref(''), words = ref(Array(12).fill(''))
 const image = ref(null), imageError = ref('')
-const ocrStatus = ref('')
+const imageInput = ref(null)
 const reviewing = ref(false), saving = ref(false), error = ref(''), pasteError = ref('')
 let id, alive = true, imageRequest = 0
-let ocrController, wordsRevision = 0
 const filled = computed(() => words.value.filter(Boolean).length)
 function edit(event, index) {
   if (!props.access() || reviewing.value) { event.target.value = words.value[index]; return }
   words.value[index] = event.target.value
-  wordsRevision++
   pasteError.value = ''; error.value = ''
 }
 function resize(event) {
@@ -24,51 +23,37 @@ function resize(event) {
     return
   }
   words.value = Array.from({ length: count }, (_, i) => words.value[i] || '')
-  wordsRevision++
   error.value = ''; pasteError.value = ''
 }
 function removeImage() {
   imageRequest++
-  ocrController?.abort()
-  image.value = null; imageError.value = ''; ocrStatus.value = ''
+  image.value = null; imageError.value = ''
 }
 async function readImage(file, request) {
-  const revision = wordsRevision, count = words.value.length
-  const hadWords = words.value.some(Boolean)
   const current = () => alive && request === imageRequest && !reviewing.value && !!props.access()
-  const controller = new AbortController()
-  ocrController = controller
-  const timer = setTimeout(() => controller.abort(), 25000)
   try {
     const buffer = await file.arrayBuffer()
     if (!current()) return
     image.value = { type: file.type, data: btoa(Array.from(new Uint8Array(buffer), byte => String.fromCharCode(byte)).join('')) }
     imageError.value = ''
-    if (hadWords || wordsRevision !== revision) { ocrStatus.value = '已保留现有词位，未自动回填。'; return }
-    ocrStatus.value = '正在本地识别英文助记词…'
-    const { recognizeMnemonicImage } = await import('./mnemonicOcr.js')
-    const text = await recognizeMnemonicImage(file, controller.signal)
-    if (!current()) return
-    if (wordsRevision !== revision) { ocrStatus.value = '已保留现有词位，未自动回填。'; return }
-    words.value = parseOcrWords(text, count)
-    wordsRevision++
-    pasteError.value = ''; error.value = ''
-    ocrStatus.value = '识别完成，请逐词核对。'
   } catch {
-    if (current()) ocrStatus.value = '未能自动回填，请对照原图手工填写。'
-  } finally {
-    clearTimeout(timer)
-    if (ocrController === controller) ocrController = undefined
+    if (current()) imageError.value = '原图读取失败，请重试。'
   }
+}
+function selectImage(file) {
+  if (!props.access() || reviewing.value || !file) return
+  if (file.size > 131072 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { imageError.value = '原图仅支持不超过 128 KiB 的 PNG、JPEG、WebP。'; return }
+  void readImage(file, ++imageRequest)
+}
+function upload(event) {
+  selectImage(event.target.files?.[0])
+  event.target.value = ''
 }
 function paste(event, index) {
   if (!props.access() || reviewing.value) return
   const item = [...(event.clipboardData?.items || [])].find(entry => entry.type.startsWith('image/'))
   if (index === undefined && item) {
-    const file = item.getAsFile()
-    if (!file || file.size > 131072 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { imageError.value = '原图仅支持不超过 128 KiB 的 PNG、JPEG、WebP。'; return }
-    ocrController?.abort()
-    void readImage(file, ++imageRequest)
+    selectImage(item.getAsFile())
     return
   }
   const text = event.clipboardData?.getData('text/plain') || ''
@@ -82,7 +67,6 @@ function paste(event, index) {
       if (parsed.length !== 1) throw new Error('每个词位只能粘贴一个词。多个词请使用「整组粘贴」。')
       words.value[index] = parsed[0]
     }
-    wordsRevision++
     pasteError.value = ''; error.value = ''
   } catch (err) { pasteError.value = err.message }
 }
@@ -94,7 +78,6 @@ function review() {
   try { words.value.forEach(word => { if (parsePastedWords(word).length !== 1 || /\s/u.test(word)) throw new Error('每个词位只能填写一个词，请勿包含空白。') }) } catch (err) { error.value = err.message; return }
   platform.value = platform.value.trim(); account.value = account.value.trim()
   id = crypto.randomUUID()
-  ocrController?.abort(); ocrStatus.value = ''
   error.value = ''; reviewing.value = true
 }
 async function save() {
@@ -112,7 +95,7 @@ async function save() {
     if (current()) error.value = err.message
   } finally { if (current()) saving.value = false }
 }
-onBeforeUnmount(() => { alive = false; ocrController?.abort(); words.value.fill(''); words.value = []; image.value = null; platform.value = ''; account.value = '' })
+onBeforeUnmount(() => { alive = false; words.value.fill(''); words.value = []; image.value = null; platform.value = ''; account.value = '' })
 </script>
 
 <template>
@@ -123,11 +106,13 @@ onBeforeUnmount(() => { alive = false; ocrController?.abort(); words.value.fill(
         <div class="field"><label for="mnemonic-account">账号</label><input id="mnemonic-account" v-model="account" required /></div>
         <div class="field">
           <label for="mnemonic-bulk">整组粘贴</label>
-          <textarea id="mnemonic-bulk" rows="2" autocapitalize="off" spellcheck="false" aria-describedby="mnemonic-paste-help" placeholder="在这里粘贴整组助记词" @paste.prevent="paste($event)" @beforeinput.prevent @drop.prevent @input="$event.target.value = ''"></textarea>
-          <p id="mnemonic-paste-help" class="help">可整组粘贴文本，也可先设词数再粘贴清晰的英文助记词图片。图片在浏览器内识别；识别结果需要逐词核对，原图随记录加密保存。</p>
+          <textarea id="mnemonic-bulk" rows="2" autocapitalize="off" spellcheck="false" placeholder="粘贴整组助记词或原图" @paste.prevent="paste($event)" @beforeinput.prevent @drop.prevent @input="$event.target.value = ''"></textarea>
+          <div class="image-upload">
+            <button type="button" class="button secondary" @click="imageInput.click()"><ImagePlus :size="16" aria-hidden="true" />图片上传</button>
+            <input id="mnemonic-image" ref="imageInput" hidden aria-label="原图" type="file" accept="image/png,image/jpeg,image/webp" @change="upload" />
+          </div>
           <img v-if="image" class="source-image" :src="`data:${image.type};base64,${image.data}`" alt="待核对的原始助记词图片" />
           <button v-if="image" type="button" class="button secondary" @click="removeImage">移除原图</button>
-          <p v-if="ocrStatus" class="help" role="status">{{ ocrStatus }}</p>
           <p v-if="imageError" class="error" role="alert">{{ imageError }}</p>
         </div>
         <div class="field slot-count"><label for="mnemonic-count">词数</label><input id="mnemonic-count" type="number" min="1" max="128" :value="words.length" @change="resize" /><span>已填写 {{ filled }} / {{ words.length }}</span></div>

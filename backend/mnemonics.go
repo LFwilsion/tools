@@ -79,6 +79,28 @@ func (a *application) listMnemonics(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, 200, list)
 }
 
+func (a *application) deleteMnemonic(w http.ResponseWriter, r *http.Request) {
+	a.deleteMnemonicIDs(w, []string{r.PathValue("id")})
+}
+
+func (a *application) deleteMnemonics(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		IDs []string `json:"ids"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	a.deleteMnemonicIDs(w, in.IDs)
+}
+
+func (a *application) deleteMnemonicIDs(w http.ResponseWriter, ids []string) {
+	if err := a.store.DeleteMnemonics(ids); err != nil {
+		mnemonicError(w, err)
+		return
+	}
+	jsonReply(w, 200, object{})
+}
+
 func (a *application) getMnemonic(w http.ResponseWriter, r *http.Request) {
 	entry, err := a.store.GetMnemonic(r.PathValue("id"))
 	if err != nil {

@@ -12,14 +12,6 @@ test('paste preserves case, repeated words and explicit positions', () => {
 })
 
 
-test('OCR accepts only a complete matching list without guessing or reordering', () => {
-  assert.deepEqual(mnemonic.parseOcrWords('1. Alpha\n2. beta', 2), ['Alpha', 'beta'])
-  assert.deepEqual(mnemonic.parseOcrWords('Alpha beta', 2), ['Alpha', 'beta'])
-  for (const text of ['1. alpha 3. beta', '2. alpha 1. beta', '1. alpha 1. beta', 'alpha be7a', 'alpha beta gamma', 'alpha']) {
-    assert.throws(() => mnemonic.parseOcrWords(text, 2))
-  }
-})
-
 test('original image shares authenticated encryption and survives byte-for-byte', async () => {
   const { key } = await createMnemonicKey('003914')
   const entry = { id: crypto.randomUUID(), platform: 'Fixture', account: 'Demo', count: 1 }

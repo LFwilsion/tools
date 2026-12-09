@@ -8,6 +8,54 @@ import (
 	"time"
 )
 
+func TestMnemonicPhysicalDeletion(t *testing.T) {
+	s, path, key := testVault(t)
+	encode := func(n int) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, n)) }
+	config := MnemonicConfig{Mode: "pin", Salt: encode(16), MnemonicEnvelope: MnemonicEnvelope{IV: encode(12), Ciphertext: encode(48)}}
+	if err := s.SetupMnemonics(config); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"}
+	for _, id := range ids {
+		in := MnemonicInput{MnemonicSummary: MnemonicSummary{ID: id, Platform: "fixture", Account: "fixture", Count: 1}, MnemonicEnvelope: MnemonicEnvelope{IV: encode(12), Ciphertext: encode(256)}}
+		if err := s.AddMnemonic(in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Force the second physical delete to fail after the first succeeds, regardless of ID order.
+	if _, err := s.db.Exec(`CREATE TRIGGER fixture_delete_failure BEFORE DELETE ON mnemonic_entries WHEN (SELECT COUNT(*) FROM mnemonic_entries)=1 BEGIN SELECT RAISE(ABORT, 'fixture'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteMnemonics(ids); err == nil {
+		t.Fatal("expected transaction failure")
+	}
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM mnemonic_entries`).Scan(&count); err != nil || count != 2 {
+		t.Fatal("partial deletion", count, err)
+	}
+	if _, err := s.db.Exec(`DROP TRIGGER fixture_delete_failure`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteMnemonics(append(ids, ids[0])); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM mnemonic_entries`).Scan(&count); err != nil || count != 0 {
+		t.Fatal("rows remain", count, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	list, err := reopened.ListMnemonics()
+	if err != nil || len(list.Entries) != 0 || !reflect.DeepEqual(list.Config, &config) {
+		t.Fatal("deletion/config did not persist", err)
+	}
+}
+
 func TestMnemonicLegacyDatabaseMigration(t *testing.T) {
 	legacy, path, key := testVault(t)
 	if err := legacy.Add(Input{URI: uriA}); err != nil {

@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { ArrowRight, KeyRound, LockKeyhole, Plus, Search, X } from 'lucide-vue-next'
+import { ArrowRight, KeyRound, LockKeyhole, Plus, Search, Trash2, X } from 'lucide-vue-next'
 import { now } from './session.js'
 import { createMnemonicKey, isMnemonicPin, migrateMnemonicKey, unlockMnemonicKey } from './mnemonic.js'
 import MnemonicDialog from './MnemonicDialog.vue'
@@ -12,6 +12,9 @@ const rows = shallowRef([]), config = shallowRef(null), key = shallowRef(null)
 const query = ref(''), loading = ref(true), loadError = ref(''), notice = ref('')
 const panel = ref(''), target = shallowRef(null), access = shallowRef(null)
 const oldPassword = ref(''), pin = ref(''), confirmation = ref(''), authError = ref(''), pending = ref(false)
+const selecting = ref(false), selected = ref([]), deleting = ref(false), deleteError = ref('')
+const deleteIDs = shallowRef([]), singleDelete = ref(false)
+const allFiltered = computed(() => filtered.value.length > 0 && filtered.value.every(row => selected.value.includes(row.id)))
 const legacy = computed(() => !!config.value && config.value.mode !== 'pin')
 const settingPin = computed(() => !config.value || legacy.value)
 const authTitle = computed(() => legacy.value ? '将独立密码更换为 PIN 码' : settingPin.value ? '设置 PIN 码' : '解锁助记词')
@@ -32,7 +35,7 @@ function close() {
   clearCredentials(); authError.value = ''; pending.value = false
 }
 function lock(message = '') {
-  close()
+  close(); selecting.value = false; selected.value = []; deleteIDs.value = []; deleteError.value = ''
   key.value = null; deadline = 0; monotonicDeadline = 0; notice.value = message
 }
 function check() {
@@ -63,14 +66,45 @@ async function refresh() {
 function enter() {
   const seq = ++generation
   access.value = () => check() && generation === seq ? key.value : null
+  if (destination === 'select') { selecting.value = true; panel.value = ''; return }
   panel.value = destination
 }
 function open(kind, row = null) {
-  if (!check() || loading.value || loadError.value) return
+  if (!check() || loading.value || loadError.value || deleting.value) return
   close(); notice.value = ''
   destination = kind; target.value = row
   if (key.value) enter()
   else panel.value = 'password'
+}
+function beginDelete(row = null) {
+  if (!check() || deleting.value) return
+  const ids = row ? [row.id] : selected.value.filter(id => filtered.value.some(item => item.id === id))
+  if (!ids.length || ids.length > 128 || deleting.value) return
+  deleteIDs.value = ids; singleDelete.value = !!row; deleteError.value = ''
+  open('delete')
+}
+function selectFiltered(event) {
+  if (!check() || !key.value || deleting.value) return
+  selected.value = event.target.checked ? filtered.value.slice(0, 128).map(row => row.id) : []
+}
+watch(query, () => { selected.value = [] })
+async function removeEntries() {
+  if (!access.value?.() || deleting.value || panel.value !== 'delete') return
+  const ids = [...deleteIDs.value], seq = generation
+  deleting.value = true; deleteError.value = ''; listRequest++
+  try {
+    if (singleDelete.value) await props.api(`/mnemonics/${encodeURIComponent(ids[0])}`, 'DELETE')
+    else await props.api('/mnemonics/delete', 'POST', { ids })
+    rows.value = rows.value.filter(row => !ids.includes(row.id))
+    if (check() && generation === seq) {
+      close(); selecting.value = false; selected.value = []; deleteIDs.value = []; notice.value = '助记词已删除'
+    }
+  } catch (err) {
+    if (check() && generation === seq) deleteError.value = err.message || '删除失败，请重试。'
+  } finally {
+    deleting.value = false
+    if (alive) void refresh()
+  }
 }
 function protectCopy(event) {
   if (panel.value === 'password' || !access.value?.()) event.preventDefault()
@@ -184,7 +218,15 @@ onBeforeUnmount(() => {
     <div class="list-section">
       <div class="list-toolbar">
         <h2>记录 <span class="count">{{ rows.length }}</span></h2>
+        <button v-if="!selecting && rows.length" class="text-button" :disabled="loading || !!loadError || deleting" @click="open('select')">批量删除</button>
         <div class="search-field"><Search :size="16" /><input v-model="query" type="search" aria-label="搜索助记词" placeholder="搜索平台、账号或词数" /><button v-if="query" class="icon-button" aria-label="清空搜索" @click="query = ''"><X :size="14" /></button></div>
+      </div>
+      <div v-if="selecting" class="selection-toolbar">
+        <label><input type="checkbox" :checked="allFiltered" :disabled="deleting || !filtered.length || filtered.length > 128" @change="selectFiltered" />全选当前筛选结果</label>
+        <span role="status">已选 {{ selected.length }} 条</span>
+        <button class="text-button" :disabled="!selected.length || deleting" @click="beginDelete()">删除所选</button>
+        <button class="text-button" :disabled="deleting" @click="selecting = false; selected = []">取消</button>
+        <span v-if="filtered.length > 128" class="help">每次最多选择 128 条</span>
       </div>
       <div v-if="loadError" class="read-error" role="alert">{{ loadError }}<button class="text-button" @click="refresh">重试</button></div>
       <div class="account-panel">
@@ -192,15 +234,16 @@ onBeforeUnmount(() => {
         <div v-else-if="!filtered.length" class="empty"><span class="empty-icon"><KeyRound :size="26" /></span><strong>{{ loadError ? '无法读取列表' : query.trim() ? '没有匹配的记录' : '暂无助记词' }}</strong></div>
         <ul v-else class="accounts">
           <li v-for="row in filtered" :key="row.id" class="account-row mnemonic-row">
-            <div class="identity"><span class="avatar" aria-hidden="true">{{ Array.from(row.platform)[0] }}</span><div class="names"><strong>{{ row.platform }}</strong><span>{{ row.account }}</span></div></div>
+            <div class="identity"><input v-if="selecting" v-model="selected" type="checkbox" :value="row.id" :aria-label="`选择助记词 ${row.platform} · ${row.account}`" :disabled="deleting || (selected.length >= 128 && !selected.includes(row.id))" /><span class="avatar" aria-hidden="true">{{ Array.from(row.platform)[0] }}</span><div class="names"><strong>{{ row.platform }}</strong><span>{{ row.account }}</span></div></div>
             <span class="word-count">{{ row.count }} 个词</span>
-            <button class="button secondary" :disabled="loading || !!loadError" @click="open('detail', row)">查看详情</button>
+            <div class="row-actions"><button class="button secondary" :disabled="loading || !!loadError || deleting" @click="open('detail', row)">查看详情</button>
+            <button v-if="!selecting" class="icon-button delete-button" :aria-label="`删除助记词 ${row.platform} · ${row.account}`" :disabled="loading || !!loadError || deleting" @click="beginDelete(row)"><Trash2 :size="16" /></button></div>
           </li>
         </ul>
       </div>
       <p v-if="notice" class="help list-notice" role="status">{{ notice }}</p>
     </div>
-    <MnemonicDialog v-if="panel" :key="panel" :pin="panel === 'password'" :title="panel === 'password' ? authTitle : panel === 'add' ? '添加助记词' : '助记词详情'" @close="close" @copy.capture="protectCopy">
+    <MnemonicDialog v-if="panel" :key="panel" :pin="panel === 'password'" :title="panel === 'password' ? authTitle : panel === 'add' ? '添加助记词' : panel === 'delete' ? `删除所选 ${deleteIDs.length} 条助记词？` : '助记词详情'" @close="close" @copy.capture="protectCopy">
       <form v-if="panel === 'password'" class="pin-form" autocomplete="off" novalidate @submit.prevent="unlock">
         <div v-if="legacy" class="field"><label for="vault-old-password">原独立密码</label><input id="vault-old-password" v-model="oldPassword" type="password" autocomplete="off" :disabled="pending" autofocus /></div>
         <div class="field">
@@ -218,6 +261,10 @@ onBeforeUnmount(() => {
         </template>
       </form>
       <MnemonicAdd v-else-if="panel === 'add'" :create-entry="createEntry" :access="access" @close="close" @saved="saved" />
+      <template v-else-if="panel === 'delete'">
+        <div class="dialog-body"><p class="help">助记词及原图将永久删除，无法恢复。</p><p v-if="deleteError" class="error" role="alert">{{ deleteError }}</p></div>
+        <footer class="dialog-foot"><button class="button secondary" :disabled="deleting" @click="close">取消</button><button class="button delete-confirm" :disabled="deleting" @click="removeEntries">{{ deleting ? '删除中…' : '删除' }}</button></footer>
+      </template>
       <MnemonicDetail v-else :entry="target" :api="api" :access="access" />
     </MnemonicDialog>
   </section>
@@ -225,6 +272,13 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .mnemonic-row { grid-template-columns: minmax(0,1fr) auto auto; }
+.row-actions, .selection-toolbar { display: flex; align-items: center; gap: 12px; }
+.selection-toolbar { flex-wrap: wrap; margin-bottom: 12px; font-size: 13px; }
+.selection-toolbar label { display: flex; align-items: center; gap: 6px; }
+.selection-toolbar input, .identity input { width: 16px; height: 16px; accent-color: var(--green); flex-shrink: 0; }
+.delete-button { color: #a53b36; }
+.delete-confirm { background: #a53b36; color: white; }
+.list-toolbar { flex-wrap: wrap; gap: 12px; }
 .word-count { font-size: 13px; color: var(--muted); }
 .list-notice { margin-top: 12px; }
 @media (max-width: 470px) {

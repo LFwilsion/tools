@@ -79,6 +79,8 @@ func (a *application) routes(assets fs.FS) http.Handler {
 	mux.HandleFunc("GET /api/mnemonics", a.listMnemonics)
 	mux.HandleFunc("GET /api/mnemonics/{id}", a.getMnemonic)
 	mux.HandleFunc("POST /api/mnemonics", a.addMnemonic)
+	mux.HandleFunc("DELETE /api/mnemonics/{id}", a.deleteMnemonic)
+	mux.HandleFunc("POST /api/mnemonics/delete", a.deleteMnemonics)
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
 		expiry := a.sessions.ExpiresAt(token(r))
 		if expiry.IsZero() {
@@ -195,7 +197,7 @@ func (a *application) routes(assets fs.FS) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://4.ident.me https://6.ident.me https://api-ipv4.ip.sb https://api-ipv6.ip.sb; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://4.ident.me https://6.ident.me https://api-ipv4.ip.sb https://api-ipv6.ip.sb; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			h.Set("Cache-Control", "no-store")
 			if r.Method != "GET" && r.Method != "HEAD" {

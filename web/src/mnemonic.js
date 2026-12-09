@@ -28,14 +28,6 @@ export function parsePastedWords(text) {
   return validateWords(words)
 }
 
-export function parseOcrWords(text, count) {
-  const words = parsePastedWords(text)
-  if (words.length !== count || words.some(word => !/^[a-z]+$/i.test(word))) {
-    throw new Error('识别结果与设定词数不符，或有无法确认的字符。')
-  }
-  return words
-}
-
 function toBase64(bytes) {
   return btoa(Array.from(new Uint8Array(bytes), byte => String.fromCharCode(byte)).join(''))
 }

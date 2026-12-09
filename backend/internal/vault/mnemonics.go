@@ -147,6 +147,37 @@ func (s *Store) ListMnemonics() (MnemonicList, error) {
 	return list, nil
 }
 
+// DeleteMnemonics removes whole envelopes, including any encrypted source image.
+// A missing ID rolls back the entire batch; configuration is never changed.
+func (s *Store) DeleteMnemonics(ids []string) error {
+	if len(ids) == 0 || len(ids) > 128 {
+		return ErrInvalid
+	}
+	unique := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if !mnemonicID.MatchString(id) {
+			return ErrInvalid
+		}
+		unique[id] = struct{}{}
+	}
+	return s.transaction(func(tx *sql.Tx) error {
+		for id := range unique {
+			result, err := tx.Exec(`DELETE FROM mnemonic_entries WHERE id=?`, id)
+			if err != nil {
+				return errStorage
+			}
+			n, err := result.RowsAffected()
+			if err != nil {
+				return errStorage
+			}
+			if n != 1 {
+				return ErrNotFound
+			}
+		}
+		return nil
+	})
+}
+
 func (s *Store) GetMnemonic(id string) (MnemonicEnvelope, error) {
 	if !mnemonicID.MatchString(id) {
 		return MnemonicEnvelope{}, ErrInvalid
