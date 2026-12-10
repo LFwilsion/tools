@@ -6,7 +6,7 @@
 
 | 菜单 | 支持的功能 |
 | --- | --- |
-| 谷歌验证码 | 添加、搜索、编辑和删除账号，查看和复制动态验证码。支持导入 Google Authenticator 迁移二维码，以及将一个或多个账号导出为标准验证器二维码或 Google 迁移二维码。 |
+| 谷歌验证码 | 管理账号和动态验证码。支持标准账号二维码、Google Authenticator 迁移二维码和 Tools 备份文件。 |
 | Cron 表达式 | 编辑 Quartz 表达式，选择常用定时和 UTC 偏移，预览接下来 8 次触发时间。 |
 | 助记词 | 支持逐词编辑、整组粘贴和原图备份；手动核对后加密保存，可查看和导出原图。 |
 | IP | 检测当前公网 IPv4 / IPv6，查询指定 IP 的地区、运营商、组织、ASN 与时区，支持复制和备用检测服务。 |
@@ -23,14 +23,14 @@
 
 ## Docker 部署
 
-源码构建使用完整项目；免构建使用 [Release](https://github.com/LFwilsion/tools/releases/tag/v1.0.4) 中的 `tools-deploy-v1.0.4.zip`。两者均需要 Docker Compose 和 OpenSSL。仅下载镜像可运行 `docker pull laughingliu/tools:v1.0.4`，不会自动启动服务。
+源码构建使用完整项目；免构建使用 [Release](https://github.com/LFwilsion/tools/releases/tag/v1.0.5) 中的 `tools-deploy-v1.0.5.zip`。两者均需要 Docker Compose 和 OpenSSL。仅下载镜像可运行 `docker pull laughingliu/tools:v1.0.5`，不会自动启动服务。
 
 1. 在项目根目录编辑 `.env`，设置 `TOOLS_ADMIN_USERNAME` 和 `TOOLS_ADMIN_PASSWORD`。密码至少 6 个字节。若 `.env` 尚不存在，先运行 `install -m 600 .env.example .env`。
 2. 运行 `sh scripts/init.sh` 生成本机独立主密钥；常规 Docker Engine 的 Linux 主机首次部署时，再运行 `sudo chown 10001:10001 ./data`。
 3. 选择一种方式启动：
 
    ```sh
-   docker compose up -d                  # 拉取 laughingliu/tools:v1.0.4，无需本地构建
+   docker compose up -d                  # 拉取 laughingliu/tools:v1.0.5，无需本地构建
    docker compose -f compose.yaml -f compose.build.yaml up -d --build  # 从源码构建（二选一）
    ```
 
@@ -40,9 +40,15 @@ SQLite 数据库位于 `./data/tools.db`，容器以 UID `10001` 写入。备份
 
 ## Chrome 自动填充
 
-1. 解压 [Release](https://github.com/LFwilsion/tools/releases/tag/v1.0.4) 中的 `tools-extension-v1.0.4.zip`（扩展版本 `1.0.4`），或使用源码的 `extension/`。在 Chrome 打开 `chrome://extensions`，开启「开发者模式」，点击「加载已解压的扩展程序」，选择包含 `manifest.json` 的目录。
-2. 扩展固定连接本机 `http://localhost:8848`，使用扩展时请保留该地址和端口。在同一 Chrome 配置文件中登录 `http://localhost:8848`。编辑验证码账号，在「填充网址」中添加实际输入验证码的登录网址并保存。扩展按协议、主机和端口精确匹配。
-3. 打开登录网站，点进验证码输入框，再点击 Tools 扩展图标或按 `Alt+Shift+Y`（Mac 为 `Option+Shift+Y`）。单账号静默填写，仅在同一网站绑定多个账号时显示选择列表。需要 Chrome 127 或更高版本。可在 `chrome://extensions/shortcuts` 调整快捷键。
+1. 在 Chrome 127 或以上版本打开 `chrome://extensions`，开启「开发者模式」，加载与服务端配套的扩展，或直接选择源码目录 `extension/`。
+2. 在同一 Chrome 配置文件中登录 `http://localhost:8848`。编辑账号，在「填充网址」中逐行粘贴网址，点击「添加」提取协议、主机和端口作为整站规则；在「将绑定到」里可改网址与匹配方式，再保存。
+3. 在目标网页点进验证码输入框，点击 Tools 扩展图标或按 `Alt+Shift+Y`（Mac：`Option+Shift+Y`）。优先匹配精确页面，其次是最长的路由前缀，最后是整站。最高优先级只有一个账号时直接填充，有多个时才选择；不自动提交。
+
+路由前缀按 `/` 分段：`https://example.test/#/child/` 匹配 `#/child/login`，不匹配 `#/childish/login`。`#/` 路由与父页面路径分别匹配，普通锚点与查询参数（包括 hash 路由内的查询）不参与。已有网址继续作为整站规则，无需转换数据库。旧扩展只在没有页面或路由规则的站点继续工作；新扩展需要新版服务端。添加范围规则后，不应回退到旧服务端并继续使用已修改的数据，应恢复升级前的数据库备份。
+
+## Tools 验证码备份
+
+单个账号与批量导出均可选「Tools 备份文件」。版本 1 的 JSON 文件包含账号、明文密钥、算法、位数、周期及网址规则；不包含登录信息或助记词。请妥善保管。导入会先预览，同一账号的相同凭据默认不变；可单独勾选合并网址规则，只追加未绑定的规则。名称相同而凭据不同的账号仍须手动确认，确认后独立导入，不覆盖原账号。文件上限 1 MiB，账号上限 4096，单账号规则上限 64；较大的备份请分批导出。
 
 ## 源码与测试
 

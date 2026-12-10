@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Tools 验证码填充",
   "description": "使用本地 Tools 中与当前网站绑定的账号填写验证码。",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "minimum_chrome_version": "127",
   "permissions": [
     "activeTab",

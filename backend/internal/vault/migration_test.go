@@ -64,7 +64,7 @@ func TestMigrationParts(t *testing.T) {
 		t.Fatal(items)
 	}
 	for i, name := range []string{"alice", "bob", "carol"} {
-		if items[i] != (Candidate{i, "Example", name, "new"}) {
+		if items[i].Index != i || items[i].Issuer != "Example" || items[i].Account != name || items[i].Status != "new" || len(items[i].Rules) != 0 || items[i].CanMerge {
 			t.Fatal(items)
 		}
 	}

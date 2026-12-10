@@ -10,6 +10,24 @@ export function targetOrigin(raw) {
   return null;
 }
 
+export function targetPage(raw) {
+  const origin = targetOrigin(raw);
+  if (!origin || !/^https?:\/\/[^/?#]+/i.test(raw) || /[\\\t\r\n]/.test(raw)) return null;
+  try {
+    const url = new URL(raw);
+    const route = url.hash.startsWith('#/') ? url.hash.slice(1).split('?')[0] : '';
+    for (const path of [url.pathname, route]) {
+      if (path.includes('//')) return null;
+      for (const segment of path.split('/')) {
+        const value = decodeURIComponent(segment);
+        if (/[/\\?#%\p{Cc}]/u.test(value) || value === '.' || value === '..') return null;
+      }
+    }
+    const page = origin + url.pathname + (route ? `#${route}` : '');
+    return page.length <= 2048 ? page : null;
+  } catch { return null; }
+}
+
 export function codeDeadline({expiresAt, serverTime}, requestStart) {
   if (!Number.isSafeInteger(expiresAt) || !Number.isSafeInteger(serverTime) || expiresAt <= serverTime) throw new Error('expired');
   // Server timestamps are whole seconds. Reserve an additional half second for delivery.
@@ -38,27 +56,22 @@ export async function mainDocument(tabId, href) {
   return {tabId, frameId: 0, documentId: row.documentId, href};
 }
 
-export async function toolsRequest(operation, origin, id) {
+export async function toolsRequest(operation, page, id) {
   const trusted = 'http://localhost:8848';
   const here = new URL(location.href);
   if (window !== window.top || here.origin !== trusted || window.origin !== trusted || here.username || here.password) return {error: 'tools'};
-  const post = operation === 'code';
-  if (!post && operation !== 'accounts') return {error: 'tools'};
-  const url = new URL(post ? '/api/autofill/code' : '/api/autofill/accounts', trusted);
+  const codeRequest = operation === 'code';
+  if ((!codeRequest && operation !== 'accounts') || typeof page !== 'string' || page.includes('?')) return {error: 'tools'};
+  const url = new URL(codeRequest ? '/api/autofill/code' : '/api/autofill/matches', trusted);
   if (url.origin !== trusted) return {error: 'tools'};
-  const options = {method: post ? 'POST' : 'GET', mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000)};
-  if (post) {
-    options.headers = {'Content-Type': 'application/json'};
-    options.body = JSON.stringify({id, origin});
-  } else {
-    url.searchParams.set('origin', origin);
-  }
+  const options = {method: 'POST', mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify(codeRequest ? {id, page} : {page})};
   try {
     const response = await fetch(url, options);
     if (response.status === 401) return {error: 'login'};
     if (!response.ok) return {error: 'tools'};
     const data = await response.json();
-    if (post) {
+    if (codeRequest) {
       const {code, expiresAt, serverTime} = data;
       if (typeof code !== 'string' || !/^\d{6,8}$/.test(code)) return {error: 'tools'};
       return {data: {code, expiresAt, serverTime}};

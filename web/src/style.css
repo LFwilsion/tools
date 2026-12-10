@@ -83,7 +83,21 @@ h2 { display: flex; align-items: center; gap: 9px; font-weight: 630; line-height
 .field label, .lock-card label { display: block; margin-bottom: 7px; color: #354238; font-size: 13px; font-weight: 570; }
 .field input, .field textarea, .password-wrap { width: 100%; min-height: 42px; padding: 9px 12px; border: 1px solid #cfd8cf; border-radius: 7px; background: #fff; color: var(--ink); }
 .field textarea { display: block; resize: vertical; margin-bottom: 5px; }
-.site-preview { margin: 0; padding-inline-start: 1.4em; color: var(--ink); }
+.binding-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; }
+.binding-rules { display: grid; min-width: 0; gap: 8px; border: 0; padding: 0; margin: 4px 0 0; }
+.binding-rules legend { padding: 0 0 6px; font-weight: 600; }
+.binding-row { min-width: 0; display: grid; gap: 6px; }
+.binding-row + .binding-row { padding-top: 8px; border-top: 1px solid var(--line); }
+.binding-row textarea { field-sizing: content; min-width: 0; min-height: 42px; margin: 0; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+@supports (field-sizing: content) { .binding-row textarea { resize: none; } }
+.binding-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.binding-mode { width: 128px; }
+.binding-actions .icon-button:hover:not(:disabled) { color: #a43d36; background: #fff1ef; }
+.import-rules { margin: -3px 0 8px; padding: 0 0 0 28px; list-style: none; font-size: 12px; color: var(--muted); }
+.import-rules li { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
+.merge-rules { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; font-size: 13px; cursor: pointer; }
+.merge-rules input { accent-color: var(--green); }
+
 .password-wrap { display: flex; align-items: center; padding: 0 4px 0 12px; }
 .password-wrap input { min-width: 0; flex: 1; background: transparent; border: none; outline: none; color: var(--ink); }
 .unlock { width: 100%; margin-top: 19px; justify-content: space-between; }
@@ -100,6 +114,9 @@ html:has(.dialog[open]) { overflow: hidden; }
 .dialog-head h2 { font-size: 19px; }
 .dialog-body { display: flex; flex-direction: column; gap: 17px; padding: 22px 24px; }
 .dialog-foot { justify-content: flex-end; gap: 9px; padding: 15px 24px; border-top: 1px solid #e5e9e4; }
+.account-dialog .dialog-foot { position: sticky; bottom: 0; background: #fff; }
+.account-dialog { scroll-padding-bottom: 80px; }
+.account-editor { width: min(640px, calc(100vw - 32px)); }
 .mode-switch { display: flex; gap: 3px; background: #edf1ec; padding: 4px; border-radius: 8px; }
 .mode-switch button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: transparent; color: #59665c; border: 0; border-radius: 5px; padding: 7px; font-size: 13px; }
 .mode-switch button[aria-pressed=true] { color: #244b34; background: white; box-shadow: 0 1px 4px #2037271a; font-weight: 600; }

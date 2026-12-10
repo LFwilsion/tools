@@ -52,12 +52,19 @@ async function generate() {
   try {
     const data = await props.api('/export', 'POST', { ids: ids.value, format: format.value })
     if (!active()) return
+    if (format.value === 'tools') {
+      if (data.backup?.format !== 'tools-totp-backup' || data.backup.version !== 1 || !Array.isArray(data.backup.accounts) || data.backup.accounts.length !== ids.value.length) throw new Error()
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data.backup)], { type: 'application/json' }))
+      try { saveFile(url, 'tools-totp-backup-v1.json') }
+      finally { setTimeout(() => URL.revokeObjectURL(url), 0) }
+      return
+    }
     if (!Array.isArray(data.pages) || !data.pages.length || !data.pages.every(page => typeof page?.uri === 'string' && page.uri && typeof page.label === 'string')) throw new Error()
     await showPage(data.pages, 0)
     await nextTick()
     caption.value?.focus()
   } catch (err) {
-    if (active()) error.value = err?.status === 400 ? err.message : '无法生成二维码，请检查所选账号和格式后重试。'
+    if (active()) error.value = err?.status === 400 ? err.message : format.value === 'tools' ? '无法下载备份文件，请重试。' : '无法生成二维码，请检查所选账号和格式后重试。'
   } finally { busy.value = '' }
 }
 async function navigate(position) {
@@ -115,6 +122,7 @@ async function download(bulk) {
         <fieldset class="export-options" :disabled="!!busy"><legend>导出格式</legend>
           <label class="export-format"><input v-model="format" type="radio" value="standard" name="format" /><span>标准账号二维码<small>每个账号一张，适用于支持 TOTP 的验证器。</small></span></label>
           <label class="export-format"><input v-model="format" type="radio" value="migration" name="format" /><span>Google 验证器迁移码<small>用于 Google 验证器的「转移账号」功能。</small></span></label>
+          <label class="export-format"><input v-model="format" type="radio" value="tools" name="format" /><span>Tools 备份文件<small>包含账号、验证码参数和网址规则。</small></span></label>
         </fieldset>
       </template>
       <template v-else>
@@ -128,7 +136,7 @@ async function download(bulk) {
       <p v-if="error" class="error" role="alert">{{ error }}</p>
     </div>
     <footer class="dialog-foot export-foot">
-      <template v-if="!pages.length"><button class="button secondary" @click="close">取消</button><button class="button primary" :disabled="!!busy || !ids.length" @click="generate">{{ busy ? '正在生成…' : '生成二维码' }}</button></template>
+      <template v-if="!pages.length"><button class="button secondary" @click="close">取消</button><button class="button primary" :disabled="!!busy || !ids.length" @click="generate">{{ busy ? '正在生成…' : format === 'tools' ? '下载备份文件' : '生成二维码' }}</button></template>
       <template v-else>
         <button class="text-button" :disabled="!!busy" @click="configure">重新选择</button>
         <button class="button download-png" :class="target ? 'primary' : 'secondary'" :disabled="!!busy" @click="download(false)"><Download :size="15" />下载当前 PNG</button>

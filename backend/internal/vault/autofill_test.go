@@ -30,6 +30,23 @@ func TestNormalizeOrigin(t *testing.T) {
 	}
 }
 
+func TestScopedRulesDoNotAliasEscapedReservedCharacters(t *testing.T) {
+	for _, prefix := range []string{"https://route.example/", "https://route.example/shell#/"} {
+		rules, err := normalizeRules([]Rule{{URL: prefix + "foo%3bbar", Mode: ruleExact}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := parsePage(prefix + "foo%3Bbar")
+		if err != nil || rulePriority(rules[0], encoded) == 0 {
+			t.Fatal("canonical escapes must match irrespective of hex case")
+		}
+		literal, err := parsePage(prefix + "foo;bar")
+		if err != nil || rulePriority(rules[0], literal) != 0 {
+			t.Fatal("encoded delimiters must not match a different literal page")
+		}
+	}
+}
+
 func TestLegacyAndSelectedAutofillRecord(t *testing.T) {
 	s, path, _ := testVault(t)
 	now := time.Unix(59, 0)
@@ -64,12 +81,15 @@ func TestLegacyAndSelectedAutofillRecord(t *testing.T) {
 	if err != nil || bytes.Contains(raw, []byte(origin)) {
 		t.Fatal("origin stored in plaintext", err)
 	}
-	// Selecting one account must only read that row.
-	if _, err = s.db.Exec(`UPDATE vault_entries SET payload=X'00' WHERE id=1`); err != nil {
-		t.Fatal(err)
-	}
 	code, err := s.AutofillCode(entries[1].ID, origin, now)
 	if err != nil || code.Code != entries[1].Code || code.ExpiresAt != entries[1].ExpiresAt || code.ServerTime != now.Unix() {
 		t.Fatal(code, err)
+	}
+	// An unreadable row could contain higher priority rules: fail closed.
+	if _, err = s.db.Exec(`UPDATE vault_entries SET payload=X'00' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.AutofillCode(entries[1].ID, origin, now); !errors.Is(err, errIntegrity) {
+		t.Fatal(err)
 	}
 }

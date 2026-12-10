@@ -3,7 +3,7 @@ package vault
 import (
 	"net/netip"
 	"net/url"
-	"slices"
+
 	"strconv"
 	"strings"
 	"time"
@@ -81,14 +81,54 @@ func (s *Store) AutofillAccounts(rawOrigin string) ([]AutofillAccount, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.matchAccounts(pageURL{origin: origin}, true)
+}
+
+func (s *Store) AutofillPageAccounts(rawPage string) ([]AutofillAccount, error) {
+	page, err := parsePage(rawPage)
+	if err != nil {
+		return nil, err
+	}
+	return s.matchAccounts(page, false)
+}
+
+func (s *Store) matchAccounts(page pageURL, legacy bool) ([]AutofillAccount, error) {
+	records, err := s.autofillRecords(page, legacy)
+	if err != nil {
+		return nil, err
+	}
+	matches := make([]AutofillAccount, 0, len(records))
+	for _, r := range records {
+		matches = append(matches, AutofillAccount{ID: r.id, Issuer: r.c.Issuer, Account: r.c.Account})
+	}
+	return matches, nil
+}
+
+func (s *Store) autofillRecords(page pageURL, legacy bool) ([]stored, error) {
 	records, err := s.records(s.db)
 	if err != nil {
 		return nil, err
 	}
-	matches := []AutofillAccount{}
+	var matches []stored
+	best := 0
 	for _, r := range records {
-		if slices.Contains(r.c.Origins, origin) {
-			matches = append(matches, AutofillAccount{ID: r.id, Issuer: r.c.Issuer, Account: r.c.Account})
+		priority := 0
+		for _, rule := range r.c.bindingRules() {
+			if legacy && rule.Mode != ruleSite {
+				target, err := parsePage(rule.URL)
+				if err == nil && target.origin == page.origin {
+					// The caller cannot attest a page, so never fall back on this origin.
+					return nil, nil
+				}
+				continue
+			}
+			priority = max(priority, rulePriority(rule, page))
+		}
+		if priority > best {
+			best, matches = priority, matches[:0]
+		}
+		if priority > 0 && priority == best {
+			matches = append(matches, r)
 		}
 	}
 	return matches, nil
@@ -105,16 +145,30 @@ func (s *Store) AutofillCode(id int64, rawOrigin string, now time.Time) (Autofil
 	if err != nil {
 		return AutofillCode{}, err
 	}
-	if id < 1 || now.Unix() < 0 {
-		return AutofillCode{}, invalid("invalid account ID or time")
-	}
-	c, err := s.credentialByID(s.db, id)
+	return s.autofillCode(id, pageURL{origin: origin}, true, now)
+}
+
+func (s *Store) AutofillPageCode(id int64, rawPage string, now time.Time) (AutofillCode, error) {
+	page, err := parsePage(rawPage)
 	if err != nil {
 		return AutofillCode{}, err
 	}
-	if !slices.Contains(c.Origins, origin) {
-		return AutofillCode{}, ErrNotFound
+	return s.autofillCode(id, page, false, now)
+}
+
+func (s *Store) autofillCode(id int64, page pageURL, legacy bool, now time.Time) (AutofillCode, error) {
+	if id < 1 || now.Unix() < 0 {
+		return AutofillCode{}, invalid("invalid account ID or time")
 	}
-	entry := c.entry(id, now)
-	return AutofillCode{Code: entry.Code, ExpiresAt: entry.ExpiresAt, ServerTime: now.Unix()}, nil
+	rows, err := s.autofillRecords(page, legacy)
+	if err != nil {
+		return AutofillCode{}, err
+	}
+	for _, row := range rows {
+		if row.id == id {
+			entry := row.c.entry(id, now)
+			return AutofillCode{Code: entry.Code, ExpiresAt: entry.ExpiresAt, ServerTime: now.Unix()}, nil
+		}
+	}
+	return AutofillCode{}, ErrNotFound
 }

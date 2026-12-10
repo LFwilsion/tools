@@ -1,9 +1,10 @@
-import {codeDeadline, frameLocation, inject, mainDocument, onDocument, targetOrigin, toolsDocument, toolsRequest, toolsTab} from './core.mjs';
+import {codeDeadline, frameLocation, inject, mainDocument, onDocument, targetOrigin, targetPage, toolsDocument, toolsRequest, toolsTab} from './core.mjs';
 import {targetField} from './fields.mjs';
 
 export async function prepare(tab) {
   const origin = targetOrigin(tab.url);
-  if (!origin || tab.pendingUrl) return;
+  const matchPage = targetPage(tab.url);
+  if (!origin || !matchPage || tab.pendingUrl) return;
   const page = await mainDocument(tab.id, tab.url);
   const context = {origin, href: page.href, topHref: page.href, token: crypto.randomUUID()};
   let frame = page;
@@ -22,7 +23,7 @@ export async function prepare(tab) {
   await checkPage(page);
   const candidate = await toolsTab(tab);
   const bridge = await toolsDocument(candidate.id);
-  const result = await onDocument(bridge, toolsRequest, ['accounts', origin, null]);
+  const result = await onDocument(bridge, toolsRequest, ['accounts', matchPage, null]);
   if (!result?.data?.accounts.length) return;
   await checkPage(page);
   return {page, frame, bridge, context, accounts: result.data.accounts};
@@ -33,10 +34,10 @@ async function checkPage(page) {
   if (!current.active || current.url !== page.href || current.pendingUrl || (await onDocument(page, frameLocation)).href !== page.href) throw new Error('changed');
 }
 
-async function currentCode(bridge, origin, id) {
+async function currentCode(bridge, matchPage, id) {
   const start = Date.now();
   const steadyStart = performance.timeOrigin + performance.now();
-  const response = await onDocument(bridge, toolsRequest, ['code', origin, id]);
+  const response = await onDocument(bridge, toolsRequest, ['code', matchPage, id]);
   if (!response?.data) throw new Error('unavailable');
   const data = response.data;
   return {data, wallDeadline: codeDeadline(data, start), monotonicDeadline: codeDeadline(data, steadyStart)};
@@ -44,15 +45,17 @@ async function currentCode(bridge, origin, id) {
 
 export async function fill({page, frame, context, bridge, accounts}, id) {
   if (!accounts.some(account => account.id === id)) return;
+  const matchPage = targetPage(page.href);
+  if (!matchPage) return;
   await checkPage(page);
   const readiness = await onDocument(frame, targetField, ['check', context]);
   if (readiness !== 'ready') throw new Error(readiness);
-  let {data, wallDeadline, monotonicDeadline} = await currentCode(bridge, context.origin, id);
+  let {data, wallDeadline, monotonicDeadline} = await currentCode(bridge, matchPage, id);
   if (Date.now() >= wallDeadline || performance.timeOrigin + performance.now() >= monotonicDeadline) {
     await new Promise(resolve => setTimeout(resolve, 1600));
     await checkPage(page);
     if (await onDocument(frame, targetField, ['check', context]) !== 'ready') throw new Error('changed');
-    ({data, wallDeadline, monotonicDeadline} = await currentCode(bridge, context.origin, id));
+    ({data, wallDeadline, monotonicDeadline} = await currentCode(bridge, matchPage, id));
   }
   await checkPage(page);
   // Recheck without the code after the network round trip. The injection itself also checks.

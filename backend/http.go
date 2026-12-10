@@ -37,7 +37,10 @@ func failure(w http.ResponseWriter, status int, message string) {
 	jsonReply(w, status, object{"error": message})
 }
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	return decodeLimited(w, r, target, 1<<20)
+}
+func decodeLimited(w http.ResponseWriter, r *http.Request, target any, limit int64) bool {
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	d.DisallowUnknownFields()
 	if err := d.Decode(target); err != nil || d.Decode(new(any)) != io.EOF {
 		failure(w, 400, "请求数据无效或过大")
@@ -106,15 +109,37 @@ func (a *application) routes(assets fs.FS) http.Handler {
 			a.autofillReply(w, r, object{"accounts": accounts})
 		}
 	})
-	mux.HandleFunc("POST /api/autofill/code", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/autofill/matches", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			ID     int64  `json:"id"`
-			Origin string `json:"origin"`
+			Page string `json:"page"`
 		}
 		if !decode(w, r, &in) {
 			return
 		}
-		code, err := a.store.AutofillCode(in.ID, in.Origin, time.Now())
+		accounts, err := a.store.AutofillPageAccounts(in.Page)
+		if stored(w, err) {
+			a.autofillReply(w, r, object{"accounts": accounts})
+		}
+	})
+	mux.HandleFunc("POST /api/autofill/code", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			ID     int64  `json:"id"`
+			Origin string `json:"origin"`
+			Page   string `json:"page"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		var code vault.AutofillCode
+		var err error
+		if in.Page == "" {
+			code, err = a.store.AutofillCode(in.ID, in.Origin, time.Now())
+		} else if in.Origin != "" {
+			failure(w, 400, "请仅提供一个网址")
+			return
+		} else {
+			code, err = a.store.AutofillPageCode(in.ID, in.Page, time.Now())
+		}
 		if stored(w, err) {
 			a.autofillReply(w, r, code)
 		}
@@ -145,6 +170,13 @@ func (a *application) routes(assets fs.FS) http.Handler {
 		if !decode(w, r, &in) {
 			return
 		}
+		if in.Format == "tools" {
+			file, err := a.store.ExportBackup(in.IDs)
+			if stored(w, err) {
+				a.autofillReply(w, r, object{"backup": file})
+			}
+			return
+		}
 		pages, err := a.store.Export(in.IDs, in.Format)
 		if !stored(w, err) {
 			return
@@ -157,9 +189,21 @@ func (a *application) routes(assets fs.FS) http.Handler {
 	})
 	mux.HandleFunc("POST /api/import/preview", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			URIs []string `json:"uris"`
+			URIs   []string `json:"uris"`
+			Backup *string  `json:"backup"`
 		}
-		if !decode(w, r, &in) {
+		if !decodeLimited(w, r, &in, 3*vault.MaxBackupBytes) {
+			return
+		}
+		if in.Backup != nil {
+			if in.URIs != nil {
+				failure(w, 400, "请仅选择一种导入格式")
+				return
+			}
+			rows, err := a.store.PreviewBackup(*in.Backup)
+			if stored(w, err) {
+				a.autofillReply(w, r, object{"candidates": rows})
+			}
 			return
 		}
 		rows, err := a.store.Preview(in.URIs)
@@ -170,9 +214,21 @@ func (a *application) routes(assets fs.FS) http.Handler {
 	mux.HandleFunc("POST /api/import", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			URIs       []string          `json:"uris"`
+			Backup     *string           `json:"backup"`
 			Selections []vault.Selection `json:"selections"`
 		}
-		if !decode(w, r, &in) {
+		if !decodeLimited(w, r, &in, 3*vault.MaxBackupBytes) {
+			return
+		}
+		if in.Backup != nil {
+			if in.URIs != nil {
+				failure(w, 400, "请仅选择一种导入格式")
+				return
+			}
+			result, err := a.store.ImportBackup(*in.Backup, in.Selections)
+			if stored(w, err) {
+				jsonReply(w, 200, result)
+			}
 			return
 		}
 		n, err := a.store.Import(in.URIs, in.Selections)

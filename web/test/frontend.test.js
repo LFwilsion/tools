@@ -42,12 +42,15 @@ async function fixture(t, { sessionMs = 60000, mobile = false, initialAccounts =
     else if (path === '/accounts' && method === 'GET') {
       if (failReads) { status = 503; json = { error: '暂时无法读取' } }
       else json = { accounts: accounts.map(row => ({ ...row, code: '123456', expiresAt: now + ttl, period: 30 })), serverTime: now }
-    } else if (path === '/accounts' && method === 'POST') accounts.push({ id: String(accounts.length + 1), issuer: body.issuer, account: body.account, origins: body.origins })
+    } else if (path === '/accounts' && method === 'POST') accounts.push({ id: String(accounts.length + 1), issuer: body.issuer, account: body.account, rules: body.rules })
     else if (method === 'PATCH') Object.assign(accounts[0], body)
     else if (method === 'DELETE') accounts.shift()
-    else if (path === '/import/preview') json = { candidates: ['new', 'duplicate', 'conflict'].map((status, index) => ({ index, issuer: '测试服务', account: `user${index}`, status })) }
-    else if (path === '/export' && method === 'POST') json = { pages: exportPages(body.ids, body.format) }
-    else if (path === '/import') json = { imported: body.selections.length }
+    else if (path === '/import/preview') json = { candidates: body.backup ? [
+      { index: 0, account: 'test-user-1', status: 'duplicate', rules: backupRule, canMerge: true },
+      { index: 1, account: 'test-user-2', status: 'conflict', rules: backupRule },
+    ] : ['new', 'duplicate', 'conflict'].map((status, index) => ({ index, issuer: '测试服务', account: `user${index}`, status })) }
+    else if (path === '/export' && method === 'POST') json = body.format === 'tools' ? { backup: backupFile(body.ids) } : { pages: exportPages(body.ids, body.format) }
+    else if (path === '/import') json = { imported: body.selections.filter(s => !s.mergeRules).length, merged: body.selections.filter(s => s.mergeRules).length }
     await route.fulfill({ status, json })
   })
   await page.goto(origin)
@@ -130,6 +133,8 @@ test('Cron menu previews eight times, synchronizes fields, timezone and presets'
 })
 
 const exampleSecret = 'A'.repeat(16)
+const backupRule = [{ url: 'https://backup.example/app#/child/', mode: 'prefix' }]
+const backupFile = ids => ({ format: 'tools-totp-backup', version: 1, accounts: ids.map(id => ({ issuer: 'Example', account: `test-user-${id}`, secret: exampleSecret, algorithm: 'SHA256', digits: 8, period: 45, rules: backupRule })) })
 
 // Small fixture messages use single-byte protobuf lengths and varints.
 function migrationImageUri(batchIndex, names, batchSize = 2) {
@@ -307,36 +312,182 @@ test('manual add, copy, search, edit, delete and lock', async t => {
   assert.ok(calls.filter(c => ['POST', 'PATCH'].includes(c.method)).every(c => c.contentType.startsWith('application/json')))
 })
 
-test('site bindings preview exact origins, reject unsafe URLs and clear on edit', async t => {
-  const { page, calls } = await fixture(t)
+const longBindingURL = 'https://accounts.example.test/workspace/security/authentication#/single-sign-on/verify-device'
+const layoutAccount = { id: 1, issuer: 'Example', account: 'alice@example.test', rules: [
+  { url: longBindingURL, mode: 'exact' }, { url: 'https://example.test', mode: 'site' },
+] }
+
+for (const mobile of [false, true]) {
+  test(`site binding URL is fully readable at ${mobile ? 360 : 1200}px`, async t => {
+    const { page } = await fixture(t, { mobile, initialAccounts: [layoutAccount] })
+    await button(page, '编辑账号').click()
+    const dialog = page.getByRole('dialog')
+    const url = dialog.getByRole('textbox', { name: '规则网址 1', exact: true })
+    assert.equal(await url.inputValue(), longBindingURL)
+    const box = await dialog.boundingBox(), address = await url.boundingBox()
+    assert.ok(box.width >= (mobile ? 320 : 580), 'account edit dialog gives addresses more room')
+    assert.ok(address.width >= box.width - 52, 'URL gets the full content width')
+    assert.ok(await url.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), 'URL is visible without scrolling inside the field')
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth))
+  })
+
+  test(`site binding dropdown stays in the modal and is keyboard accessible at ${mobile ? 360 : 1200}px`, async t => {
+    const { page, calls } = await fixture(t, { mobile, initialAccounts: [layoutAccount] })
+    await button(page, '编辑账号').click()
+    const dialog = page.getByRole('dialog'), account = dialog.getByLabel('账号名称')
+    const url = dialog.getByRole('textbox', { name: '规则网址 1', exact: true })
+    const mode = dialog.getByRole('combobox', { name: '匹配方式 1', exact: true })
+    const prefix = dialog.getByRole('option', { name: '路由前缀', exact: true })
+    await account.fill('draft@example.test')
+    await url.focus()
+    await page.keyboard.press('Tab')
+    assert.ok(await mode.evaluate(el => el.contains(document.activeElement)))
+    await page.keyboard.press('Enter')
+    await prefix.waitFor({ timeout: 1500 })
+    assert.ok(await prefix.evaluate(el => el.closest('dialog')?.matches(':modal')))
+    assert.equal(await mode.getAttribute('aria-expanded'), 'true')
+    await page.keyboard.press('Escape')
+    await prefix.waitFor({ state: 'hidden' })
+    assert.equal(await mode.getAttribute('aria-expanded'), 'false')
+    assert.ok(await mode.evaluate(el => el.contains(document.activeElement)))
+    assert.equal(await account.inputValue(), 'draft@example.test')
+    assert.equal(await url.inputValue(), longBindingURL)
+    await page.keyboard.press('ArrowDown')
+    await prefix.waitFor()
+    await page.keyboard.press('Tab')
+    await prefix.waitFor({ state: 'hidden' })
+    assert.ok(await button(dialog, '删除规则 1').evaluate(el => el === document.activeElement))
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Enter')
+    await prefix.waitFor()
+    if (process.env.TOOLS_SCREENSHOT_DIR) {
+      await prefix.evaluate(async el => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        await Promise.allSettled(el.closest('[role=listbox]').getAnimations().map(animation => animation.finished))
+      })
+      await page.screenshot({ path: `${process.env.TOOLS_SCREENSHOT_DIR}/totp-binding-dropdown-${mobile ? 360 : 1200}.png` })
+    }
+    await prefix.click({ timeout: 2000 })
+    await prefix.waitFor({ state: 'hidden' })
+    assert.match(await mode.innerText(), /路由前缀/)
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('ArrowUp')
+    await page.keyboard.press('Enter')
+    assert.match(await mode.innerText(), /精确页面/)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached' })
+    assert.equal(calls.some(c => c.method === 'PATCH'), false)
+  })
+}
+
+test('site binding drafts append, edit by scope, cancel and commit explicitly', async t => {
+  const { page, calls } = await fixture(t, { mobile: true, initialAccounts: [{ id: 1, account: 'alice', origins: ['https://legacy.example'] }] })
   const sites = page.getByLabel('填充网址（可选）')
   const save = button(page, '保存')
-  await button(page, '添加账号').click()
-  assert.equal(await sites.count(), 1)
-  await page.getByLabel('账号名称').fill('alice')
-  await page.getByLabel('密钥').fill(exampleSecret)
+  const urls = page.getByRole('textbox', { name: /规则网址/ })
+  const modes = page.getByRole('combobox', { name: /匹配方式/ })
+  const choose = async (mode, name) => {
+    await mode.click()
+    const menus = page.getByRole('dialog').getByRole('listbox')
+    const menu = menus.and(page.getByRole('listbox', { name: await mode.getAttribute('aria-label'), exact: true }))
+    const option = menu.getByRole('option', { name, exact: true })
+    await option.waitFor({ timeout: 2000 })
+    assert.equal(await menus.count(), 1, 'only the open rule menu is interactive')
+    await option.click({ timeout: 2000 })
+    assert.equal(await menu.count(), 0, 'the closing menu is no longer interactive')
+    assert.match(await mode.innerText(), new RegExp(name))
+  }
+  await button(page, '编辑账号').click()
+  assert.equal(await sites.inputValue(), '')
+  assert.deepEqual(await urls.evaluateAll(elements => elements.map(e => e.value)), ['https://legacy.example'])
   for (const invalid of ['http://login.example', 'http://localhost.example', 'http://127.example', 'ftp://login.example', 'https://*.example', 'https://%2a.example', 'https://user@login.example', 'https://@login.example', '随便写']) {
     await sites.fill(`https://good.example\n${invalid}`)
-    assert.equal(await save.isDisabled(), true, invalid)
+    await button(page, '添加').click({ timeout: 2000 })
     assert.match(await page.getByRole('alert').innerText(), /第 2 行/)
+    assert.equal(await urls.count(), 1)
   }
-  const origins = ['https://login.example', 'https://login.example:8443', 'http://localhost:3000', 'http://127.0.0.2', 'http://[::1]']
-  await sites.fill([' https://LOGIN.example:443/signin?from=home#code ', '', 'https://login.example/again', ...origins.slice(1)].join('\n'))
-  for (const site of origins) await page.getByText(site, { exact: true }).waitFor()
-  await save.click()
+  await sites.fill('https://LOGIN.example:443/signin?from=home#code\nhttps://login.example/again\nhttp://localhost:3000/path')
+  await save.click({ timeout: 2000 })
+  assert.match(await page.getByRole('alert').innerText(), /添加/)
+  await button(page, '添加').focus()
+  await page.keyboard.press('Enter')
+  assert.equal(await sites.inputValue(), '')
+  assert.deepEqual(await urls.evaluateAll(elements => elements.map(e => e.value)), ['https://legacy.example', 'https://login.example', 'http://localhost:3000'])
+  await choose(modes.nth(1), '精确页面')
+  await urls.nth(1).fill('https://login.example/app?secret=private#/login?token=private')
+  await urls.nth(1).press('Tab')
+  assert.equal(await urls.nth(1).inputValue(), 'https://login.example/app#/login')
+  await choose(modes.nth(2), '路由前缀')
+  await urls.nth(2).fill('http://localhost:3000/#/child/')
+  await modes.nth(2).evaluate(el => el.scrollIntoView({ block: 'center' }))
+  if (process.env.TOOLS_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.TOOLS_SCREENSHOT_DIR}/totp-bindings-360.png` })
+  assert.ok(await page.getByRole('dialog').evaluate(el => el.scrollWidth <= el.clientWidth))
+  await button(page, '取消').click()
+  assert.equal(calls.some(c => c.method === 'PATCH'), false)
   await button(page, '编辑账号').click()
-  assert.deepEqual(calls.find(c => c.path === '/accounts' && c.method === 'POST').body.origins, origins)
-  assert.equal(await sites.inputValue(), origins.join('\n'))
-  await sites.fill('')
+  assert.equal(await sites.inputValue(), '')
+  assert.equal(await urls.count(), 1)
+  await choose(modes.first(), '路由前缀')
+  await urls.first().fill('https://legacy.example/#/child/')
+  await sites.fill('https://login.example/path\nhttps://other.example')
+  await button(page, '添加').click()
+  await button(page, '删除规则 2').click()
   await save.click()
   await page.getByRole('dialog').waitFor({ state: 'detached' })
-  assert.deepEqual(calls.find(c => c.method === 'PATCH').body.origins, [])
+  assert.deepEqual(calls.find(c => c.method === 'PATCH').body.rules, [
+    { url: 'https://legacy.example/#/child/', mode: 'prefix' }, { url: 'https://other.example', mode: 'site' },
+  ])
   await button(page, '编辑账号').click()
   assert.equal(await sites.inputValue(), '')
-  await sites.fill('https://discard.example')
+  assert.match(await modes.first().innerText(), /路由前缀/)
+  assert.deepEqual(await urls.evaluateAll(elements => elements.map(e => e.value)), ['https://legacy.example/#/child/', 'https://other.example'])
+})
+
+test('Tools backup downloads singly and in bulk; preview exposes rules and merge is opt-in', async t => {
+  const { page, calls } = await fixture(t, { initialAccounts: exportAccounts.slice(0, 2) })
+  await page.getByRole('button', { name: '导出账号', exact: true }).first().click()
+  await page.getByRole('radio', { name: /Tools 备份文件/ }).check({ timeout: 2000 })
+  const single = await downloadFile(page, '下载备份文件', 'tools-totp-backup-v1.json')
+  assert.deepEqual(JSON.parse(single), backupFile([1]))
   await button(page, '取消').click()
-  await button(page, '添加账号').click()
-  assert.equal(await sites.inputValue(), '')
+  await button(page, '批量导出').click()
+  await page.getByLabel(/全选账号/).check()
+  await page.getByRole('radio', { name: /Tools 备份文件/ }).check()
+  const bulk = await downloadFile(page, '下载备份文件', 'tools-totp-backup-v1.json')
+  assert.deepEqual(JSON.parse(bulk), backupFile([1, 2]))
+  await button(page, '取消').click()
+  await button(page, '导入').click()
+  await button(page, 'Tools 备份文件').click()
+  const upload = { name: 'backup.json', mimeType: 'application/json', buffer: bulk }
+  const [picker] = await Promise.all([page.waitForEvent('filechooser'), button(page, '选择 Tools 备份文件').click()])
+  await picker.setFiles(upload)
+  await page.getByText(backupRule[0].url, { exact: true }).first().waitFor()
+  const merge = page.getByRole('checkbox', { name: /合并网址规则/ })
+  assert.equal(await merge.isChecked(), false)
+  assert.equal(await button(page, '确认导入').isDisabled(), true)
+  if (process.env.TOOLS_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.TOOLS_SCREENSHOT_DIR}/totp-backup-preview-1200.png` })
+  await Promise.all([page.waitForEvent('filechooser'), button(page, '更换备份文件').click()])
+  await page.locator('input[type=file]').dispatchEvent('cancel', { bubbles: true })
+  assert.equal(await merge.isVisible(), true)
+  const [again] = await Promise.all([page.waitForEvent('filechooser'), button(page, '更换备份文件').click()])
+  await again.setFiles(upload)
+  await merge.waitFor()
+  assert.equal(calls.filter(c => c.path === '/import/preview').length, 2)
+  await merge.check()
+  await button(page, '确认导入').click()
+  await page.getByRole('dialog').waitFor({ state: 'detached' })
+  assert.deepEqual(calls.find(c => c.path === '/import').body, { backup: bulk.toString(), selections: [{ index: 0, mergeRules: true }] })
+})
+
+test('backup import refuses URL queries before sending file contents', async t => {
+  const { page, calls } = await fixture(t)
+  await button(page, '导入').click()
+  await button(page, 'Tools 备份文件').click()
+  const raw = JSON.stringify(backupFile([1])).replace('"url":', '"url":"https://example.test/#/login\\u003ftoken=fixture-private", "url":')
+  await page.locator('input[type=file]').setInputFiles({ name: 'unsafe.json', mimeType: 'application/json', buffer: Buffer.from(raw) })
+  await page.getByRole('alert').waitFor({ timeout: 2000 })
+  assert.equal(calls.some(c => c.path === '/import/preview'), false)
+  assert.doesNotMatch(await page.getByRole('alert').innerText(), /fixture-private/)
 })
 
 test('decode an authenticator image from paste and import multiple migration images', async t => {
@@ -352,10 +503,11 @@ test('decode an authenticator image from paste and import multiple migration ima
   }, file.buffer.toString('base64'))
   await page.getByLabel('账号名称').fill('override')
   await page.getByLabel('填充网址（可选）').fill('https://login.example/path')
+  await button(page, '添加').click()
   await button(page, '保存').click()
   await page.getByText('override', { exact: true }).waitFor()
   assert.equal(calls.find(c => c.path === '/accounts' && c.method === 'POST').body.uri, uri)
-  assert.deepEqual(calls.find(c => c.path === '/accounts' && c.method === 'POST').body.origins, ['https://login.example'])
+  assert.deepEqual(calls.find(c => c.path === '/accounts' && c.method === 'POST').body.rules, [{ url: 'https://login.example', mode: 'site' }])
   await button(page, '导入').click()
   assert.equal(await page.getByLabel('填充网址（可选）').count(), 0)
   const uris = [migrationImageUri(0, ['user0', 'user1']), migrationImageUri(1, ['user2'])]

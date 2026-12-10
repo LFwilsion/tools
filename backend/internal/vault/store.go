@@ -254,6 +254,7 @@ type AccountPatch struct {
 	Account *string  `json:"account"`
 	Secret  string   `json:"secret"`
 	Origins []string `json:"origins"`
+	Rules   []Rule   `json:"rules"`
 }
 
 func (s *Store) Update(id int64, issuer, account, secret string) error {
@@ -261,7 +262,10 @@ func (s *Store) Update(id int64, issuer, account, secret string) error {
 }
 
 func (s *Store) Patch(id int64, changes AccountPatch) error {
-	if changes.Issuer == nil && changes.Account == nil && changes.Secret == "" && changes.Origins == nil {
+	if changes.Origins != nil && changes.Rules != nil {
+		return invalid("provide rules or legacy origins, not both")
+	}
+	if changes.Issuer == nil && changes.Account == nil && changes.Secret == "" && changes.Origins == nil && changes.Rules == nil {
 		return invalid("no account changes supplied")
 	}
 	return s.transaction(func(tx *sql.Tx) error {
@@ -287,7 +291,17 @@ func (s *Store) Patch(id int64, changes AccountPatch) error {
 				r.c.Account = *changes.Account
 			}
 			if changes.Origins != nil {
+				for _, rule := range r.c.Rules {
+					if rule.Mode != "site" {
+						return invalid("scoped bindings require the rules field")
+					}
+				}
 				r.c.Origins = changes.Origins
+				r.c.Rules = nil
+			}
+			if changes.Rules != nil {
+				r.c.Origins = nil
+				r.c.Rules = changes.Rules
 			}
 			if err = r.c.validate(); err != nil {
 				return err

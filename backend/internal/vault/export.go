@@ -25,33 +25,51 @@ func (s *Store) Export(ids []int64, format string) ([]ExportPage, error) {
 	if format != "standard" && format != "migration" {
 		return nil, invalid("请选择 standard 或 migration 导出格式")
 	}
-	if len(ids) == 0 || len(ids) > maxItems {
-		return nil, invalid("导出条目数量无效")
-	}
-	seen := make(map[int64]bool, len(ids))
-	for _, id := range ids {
-		if id <= 0 || seen[id] {
-			return nil, invalid("导出条目编号无效或重复")
-		}
-		seen[id] = true
-	}
-	entries := make([]credential, 0, len(ids))
-	err := s.transaction(func(tx *sql.Tx) error {
-		for _, id := range ids {
-			c, err := s.credentialByID(tx, id)
-			if err != nil {
-				return err
-			}
-			entries = append(entries, c)
-		}
-		return nil
-	})
+	entries, err := s.exportEntries(ids)
 	if err != nil {
 		return nil, err
 	}
 	if format == "migration" {
 		return migrationPages(entries)
 	}
+	return standardPages(entries)
+}
+
+func (s *Store) visitExportEntries(ids []int64, visit func(credential) error) error {
+	if len(ids) == 0 || len(ids) > maxItems {
+		return invalid("导出条目数量无效")
+	}
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			return invalid("导出条目编号无效或重复")
+		}
+		seen[id] = true
+	}
+	return s.transaction(func(tx *sql.Tx) error {
+		for _, id := range ids {
+			c, err := s.credentialByID(tx, id)
+			if err != nil {
+				return err
+			}
+			if err := visit(c); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Store) exportEntries(ids []int64) ([]credential, error) {
+	var entries []credential
+	err := s.visitExportEntries(ids, func(c credential) error {
+		entries = append(entries, c)
+		return nil
+	})
+	return entries, err
+}
+
+func standardPages(entries []credential) ([]ExportPage, error) {
 	pages := make([]ExportPage, 0, len(entries))
 	for _, c := range entries {
 		query := url.Values{

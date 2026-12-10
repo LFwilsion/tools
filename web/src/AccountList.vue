@@ -63,7 +63,7 @@ function invalidate() {
 function openDialog(type, row = null) {
   if (!props.valid()) return
   returnFocus = row ? document.getElementById(`${type}-${row.id}`) : document.activeElement
-  target.value = row ? { id: row.id, issuer: row.issuer, account: row.account, origins: row.origins } : null
+  target.value = row ? { id: row.id, issuer: row.issuer, account: row.account, origins: row.origins, rules: row.rules } : null
   dialog.value = type
 }
 function closeDialog() {

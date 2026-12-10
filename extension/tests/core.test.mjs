@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { targetOrigin, codeDeadline, onDocument, toolsRequest, toolsTab, toolsDocument } from '../core.mjs';
+import * as core from '../core.mjs';
+const { targetOrigin, codeDeadline, onDocument, toolsRequest, toolsTab, toolsDocument } = core;
 
 const tools = 'http://localhost:8848';
 const site = 'https://example.org';
@@ -18,6 +19,14 @@ test('bounds the lifetime from request start, allowing for whole-second rounding
   assert.equal(codeDeadline({ expiresAt: 130, serverTime: 100 }, 2000), 30500);
   for (const times of [[100,100], [99,100], ['130',100], [Infinity,100]]) {
     assert.throws(() => codeDeadline({expiresAt: times[0], serverTime: times[1]}, 0));
+  }
+});
+
+test('strips both kinds of query and ordinary anchors without confusing hash and parent paths', () => {
+  assert.equal(core.targetPage(`${site}/shell?secret=no#/child/login?token=no`), `${site}/shell#/child/login`);
+  assert.equal(core.targetPage(`${site}/shell#access_token=private`), `${site}/shell`);
+  for (const path of ['/#/child%2Fextra', '/bad%zz', '/#/a/%2e%2e/b', '/#/a/%FF', '/#/a%3Ftoken=private']) {
+    assert.equal(core.targetPage(site + path), null);
   }
 });
 
@@ -48,18 +57,23 @@ test('Tools bridge pins the request URL, rejects redirects and maps login expiry
     assert.equal(options.redirect, 'error');
     assert.equal(options.credentials, 'same-origin');
     assert.equal(options.mode, 'same-origin');
-    if (options.method === 'POST') {
+    assert.equal(options.method, 'POST');
+    assert.equal(url.search, '');
+    const page = `${site}/#/login`;
+    if (url.pathname.endsWith('/code')) {
       assert.equal(url.pathname, '/api/autofill/code');
       assert.equal(options.headers['Content-Type'], 'application/json');
-      assert.deepEqual(JSON.parse(options.body), {id: 7, origin: site});
+      assert.deepEqual(JSON.parse(options.body), {id: 7, page});
       return {status: 401};
     }
-    assert.equal(url.pathname, '/api/autofill/accounts');
-    assert.equal(url.searchParams.get('origin'), site);
+    assert.equal(url.pathname, '/api/autofill/matches');
+    assert.deepEqual(JSON.parse(options.body), {page});
     return {ok: true, status: 200, json: async () => ({accounts: []})};
   };
-  assert.deepEqual(await toolsRequest('accounts', site, null), {data: {accounts: []}});
-  assert.deepEqual(await toolsRequest('code', site, 7), {error: 'login'});
+  const page = `${site}/#/login`;
+  assert.deepEqual(await toolsRequest('accounts', page, null), {data: {accounts: []}});
+  assert.deepEqual(await toolsRequest('code', page, 7), {error: 'login'});
+  assert.deepEqual(await toolsRequest('accounts', `${page}?token=private`, null), {error: 'tools'});
   globalThis.location = new URL('http://localhost:8849/');
   assert.deepEqual(await toolsRequest('code', site, 7), {error: 'tools'});
   assert.equal(calls, 2);

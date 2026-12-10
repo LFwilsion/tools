@@ -29,6 +29,7 @@ func invalid(message string) error { return fmt.Errorf("%w: %s", ErrInvalid, mes
 
 type Input struct {
 	Origins []string `json:"origins"`
+	Rules   []Rule   `json:"rules"`
 	Issuer  *string  `json:"issuer"`
 	Account *string  `json:"account"`
 	Secret  string   `json:"secret"`
@@ -37,6 +38,7 @@ type Input struct {
 
 type Entry struct {
 	Origins   []string `json:"origins"`
+	Rules     []Rule   `json:"rules"`
 	ID        int64    `json:"id"`
 	Issuer    string   `json:"issuer"`
 	Account   string   `json:"account"`
@@ -46,19 +48,23 @@ type Entry struct {
 }
 
 type Candidate struct {
-	Index   int    `json:"index"`
-	Issuer  string `json:"issuer"`
-	Account string `json:"account"`
-	Status  string `json:"status"`
+	Index    int    `json:"index"`
+	Issuer   string `json:"issuer"`
+	Account  string `json:"account"`
+	Status   string `json:"status"`
+	Rules    []Rule `json:"rules,omitempty"`
+	CanMerge bool   `json:"canMerge,omitempty"`
 }
 
 type Selection struct {
 	Index         int  `json:"index"`
 	AllowConflict bool `json:"allowConflict"`
+	MergeRules    bool `json:"mergeRules"`
 }
 
 type credential struct {
 	Origins         []string `json:"origins,omitempty"`
+	Rules           []Rule   `json:"rules,omitempty"`
 	Issuer, Account string
 	Seed            []byte
 	Algorithm       string
@@ -92,6 +98,12 @@ func (c *credential) validate() error {
 	}
 	var err error
 	c.Origins, err = normalizeOrigins(c.Origins)
+	if err != nil {
+		return err
+	}
+	if c.Rules != nil {
+		c.Rules, err = normalizeRules(c.Rules)
+	}
 	return err
 }
 
@@ -138,7 +150,10 @@ func parseInput(in Input) (credential, error) {
 	if in.Account != nil {
 		result.Account = *in.Account
 	}
-	result.Origins = in.Origins
+	if in.Origins != nil && in.Rules != nil {
+		return credential{}, invalid("provide rules or legacy origins, not both")
+	}
+	result.Origins, result.Rules = in.Origins, in.Rules
 	err := result.validate()
 	return result, err
 }
@@ -217,5 +232,5 @@ func (c credential) entry(id int64, now time.Time) Entry {
 	offset := digest[len(digest)-1] & 15
 	value := binary.BigEndian.Uint32(digest[offset:]) & 0x7fffffff
 	mod := uint32(math.Pow10(c.Digits))
-	return Entry{Origins: c.Origins, ID: id, Issuer: c.Issuer, Account: c.Account, Code: fmt.Sprintf("%0*d", c.Digits, value%mod), ExpiresAt: (counter + 1) * int64(c.Period), Period: c.Period}
+	return Entry{Origins: c.Origins, Rules: c.bindingRules(), ID: id, Issuer: c.Issuer, Account: c.Account, Code: fmt.Sprintf("%0*d", c.Digits, value%mod), ExpiresAt: (counter + 1) * int64(c.Period), Period: c.Period}
 }
